@@ -1,0 +1,779 @@
+import type {
+  ActivityItem, AppState, Candle, Dir, Insight, NewsItem, ProceduralRule, RankSnapshot,
+  Regime, RotationEvent, ScanRow, Settings, SignalRecord, Strategy, SymbolState, Toast, Trade, WorkingMem,
+} from './types';
+
+export const SCORING_VERSION = 'sc-2.4.1';
+export const WEIGHTS: Record<string, number> = { profit_factor: 0.22, expectancy_R: 0.2, sharpe: 0.16, wf_stability: 0.14, sample: 0.1, paper: 0.08, dd_penalty: 0.12, oos_penalty: 0.1 };
+export const REGIMES: Regime[] = ['TRENDING', 'RANGING', 'EXPANSION', 'HIGH_VOL', 'UNCLEAR'];
+export const LS_KEY = 'jarvis-omega-state-v3';
+
+export const REGIME_POLICY: Record<Regime, string> = {
+  TRENDING: 'Prefer trend-continuation & breakout strategies',
+  RANGING: 'Prefer mean-reversion; fade range extremes',
+  EXPANSION: 'Momentum only — ride impulse, tight invalidation',
+  HIGH_VOL: 'Reduce risk 50%; widen stops; no counter-trend',
+  UNCLEAR: 'Stand down — NO TRADE',
+};
+
+/* ---------------- utils ---------------- */
+let uidc = 1;
+const nid = (p: string) => `${p}-${(uidc++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+export const money = (n: number, dp = 2) =>
+  `${n < 0 ? '\u2212' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
+export const sgn = (n: number, dp = 2) => `${n >= 0 ? '+' : '\u2212'}${Math.abs(n).toFixed(dp)}`;
+export const sgnMoney = (n: number) => `${n >= 0 ? '+' : '\u2212'}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const num = (n: number, dp = 2) => n.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+export const clockUTC = (ts = Date.now()) => new Date(ts).toISOString().slice(11, 19);
+export const hm = (ts: number) => new Date(ts).toISOString().slice(11, 16);
+export const ago = (ts: number) => {
+  const s = Math.max(1, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+};
+export const sessionOf = (h: number) => (h >= 0 && h < 7 ? 'ASIA' : h < 12 ? 'LONDON' : h < 21 ? 'NEW YORK' : 'ROLL-OFF');
+
+const mkAct = (level: ActivityItem['level'], text: string, module: string): ActivityItem =>
+  ({ id: nid('a'), time: Date.now(), level, text, module });
+const mkToast = (level: Toast['level'], text: string): Toast => ({ id: nid('t'), level, text });
+const mkMem = (kind: string, text: string, ttl: number): WorkingMem =>
+  ({ id: nid('m'), time: Date.now(), kind, text, ttl, max: ttl });
+
+export const equityMark = (s: AppState) =>
+  s.equityBase + s.realizedToday + s.open.reduce((a, t) => a + t.uPnl, 0);
+
+/* ---------------- market seed ---------------- */
+const SYMDEF = [
+  { sym: 'EURUSD', name: 'Euro / US Dollar', cls: 'FX', dp: 5, base: 1.0842, atr: 0.0011, spread: 0.00007 },
+  { sym: 'GBPJPY', name: 'Sterling / Yen', cls: 'FX', dp: 3, base: 193.42, atr: 0.21, spread: 0.015 },
+  { sym: 'XAUUSD', name: 'Gold Spot', cls: 'COMMODITY', dp: 2, base: 2384.6, atr: 2.2, spread: 0.3 },
+  { sym: 'BTCUSD', name: 'Bitcoin', cls: 'CRYPTO', dp: 0, base: 67240, atr: 660, spread: 21 },
+  { sym: 'ETHUSD', name: 'Ethereum', cls: 'CRYPTO', dp: 1, base: 3245.4, atr: 34, spread: 1.7 },
+  { sym: 'NAS100', name: 'US Tech 100', cls: 'INDEX', dp: 1, base: 18731, atr: 18, spread: 1.2 },
+  { sym: 'US30', name: 'US Wall St 30', cls: 'INDEX', dp: 0, base: 39124, atr: 27, spread: 2.1 },
+  { sym: 'USOIL', name: 'Crude Oil WTI', cls: 'COMMODITY', dp: 2, base: 78.36, atr: 0.16, spread: 0.03 },
+];
+export const symDp = (sym: string) => SYMDEF.find((d) => d.sym === sym)?.dp ?? 2;
+
+function seedCandles(base: number, atr: number): Candle[] {
+  const out: Candle[] = [];
+  let p = base * (1 - rnd(0.004, 0.012));
+  const t0 = Date.now() - 170 * 900_000;
+  for (let i = 0; i < 170; i++) {
+    const o = p;
+    const wave = Math.sin(i / 16) * atr * 0.45 + Math.sin(i / 5.3) * atr * 0.18;
+    const c = o + wave + rnd(-atr, atr) * 0.8;
+    out.push({
+      t: t0 + i * 900_000, o, c,
+      h: Math.max(o, c) + rnd(0, atr * 0.7),
+      l: Math.min(o, c) - rnd(0, atr * 0.7),
+      v: rnd(240, 1800),
+    });
+    p = c;
+  }
+  return out;
+}
+
+function seedSymbols(): SymbolState[] {
+  return SYMDEF.map((d, i) => {
+    const candles = seedCandles(d.base, d.atr);
+    const price = candles[candles.length - 1].c;
+    const regimes: Regime[] = ['TRENDING', 'RANGING', 'EXPANSION', 'HIGH_VOL', 'TRENDING', 'RANGING', 'TRENDING', 'UNCLEAR'];
+    return {
+      sym: d.sym, name: d.name, cls: d.cls, dp: d.dp, price, prev: price,
+      dayOpen: price * (1 + rnd(-0.004, 0.004)), spread: d.spread, atr: d.atr,
+      candles, regime: regimes[i % regimes.length], regimeConf: rnd(58, 92),
+      trend: Math.random() < 0.5 ? 1 : -1, anchor: price,
+    };
+  });
+}
+
+/* ---------------- strategy universe ---------------- */
+function seedStrategies(): Strategy[] {
+  const mk = (
+    id: string, name: string, version: number, status: Strategy['status'], family: string,
+    allowedRegimes: Regime[], risk: Strategy['risk'], params: Record<string, number>,
+    m: Strategy['m'],
+  ): Strategy => ({ id, name, version, status, family, allowedRegimes, risk, params, m, shadowPnl: rnd(-60, 140), scores: {} });
+
+  return [
+    mk('london-breakout', 'London Breakout', 7, 'ACTIVE', 'BREAKOUT', ['EXPANSION', 'TRENDING'], 'MED',
+      { box_minutes: 60, buffer_pips: 2.5, max_spread: 1.4, session: 1 },
+      { pf: 1.92, expR: 0.58, sharpe: 1.74, wr: 47, maxDD: 11.8, trades: 342, oosDeg: 8, wfStab: 0.81, paperTrades: 64 }),
+    mk('fvg-continuation', 'FVG Continuation', 5, 'ACTIVE', 'TREND', ['TRENDING'], 'MED',
+      { fvg_min_atr: 0.6, entry_zone: 0.5, max_age_bars: 12 },
+      { pf: 2.14, expR: 0.71, sharpe: 1.92, wr: 52, maxDD: 9.4, trades: 289, oosDeg: 6, wfStab: 0.86, paperTrades: 51 }),
+    mk('ob-sweep-reversal', 'OB Sweep Reversal', 9, 'ACTIVE', 'REVERSION', ['RANGING', 'HIGH_VOL'], 'MED',
+      { lookback: 40, sweep_atr: 0.35, confirm: 1 },
+      { pf: 1.71, expR: 0.44, sharpe: 1.41, wr: 55, maxDD: 13.2, trades: 401, oosDeg: 11, wfStab: 0.74, paperTrades: 72 }),
+    mk('vwap-fade', 'VWAP Fade', 4, 'STANDBY', 'REVERSION', ['RANGING'], 'LOW',
+      { band_pct: 1.8, max_ext: 2.6, time_stop: 90 },
+      { pf: 1.84, expR: 0.52, sharpe: 1.66, wr: 58, maxDD: 8.9, trades: 356, oosDeg: 9, wfStab: 0.79, paperTrades: 58 }),
+    mk('liq-sweep-choch', 'Liquidity Sweep + CHoCH', 6, 'STANDBY', 'REVERSAL', ['HIGH_VOL', 'RANGING'], 'AGGRO',
+      { sweep_depth: 1.2, choch_tf: 15, rr_lock: 2.4 },
+      { pf: 2.31, expR: 0.83, sharpe: 1.88, wr: 44, maxDD: 16.4, trades: 218, oosDeg: 13, wfStab: 0.72, paperTrades: 46 }),
+    mk('momentum-impulse', 'Momentum Impulse', 3, 'PAPER', 'TREND', ['EXPANSION', 'TRENDING'], 'AGGRO',
+      { impulse_atr: 1.8, trail_atr: 1.1, max_hold: 240 },
+      { pf: 1.62, expR: 0.39, sharpe: 1.28, wr: 41, maxDD: 14.7, trades: 176, oosDeg: 17, wfStab: 0.66, paperTrades: 41 }),
+    mk('news-straddle', 'News Straddle', 1, 'CANDIDATE', 'EVENT', ['EXPANSION', 'HIGH_VOL'], 'AGGRO',
+      { window_min: 10, straddle_atr: 2.0, cancel_sec: 180 },
+      { pf: 1.38, expR: 0.21, sharpe: 0.94, wr: 38, maxDD: 21.3, trades: 84, oosDeg: 24, wfStab: 0.51, paperTrades: 12 }),
+    mk('ema-cross-legacy', 'EMA Cross Legacy', 12, 'RETIRED', 'TREND', ['TRENDING'], 'LOW',
+      { fast: 9, slow: 21, filter: 0 },
+      { pf: 1.12, expR: 0.05, sharpe: 0.42, wr: 36, maxDD: 26.8, trades: 512, oosDeg: 31, wfStab: 0.38, paperTrades: 0 }),
+  ];
+}
+
+/* ---------------- ranking ---------------- */
+export function compositeOf(m: Strategy['m'], allowed: boolean, shadow: number): number {
+  const w = WEIGHTS;
+  const v =
+    w.profit_factor * clamp((m.pf - 1) / 1.4, 0, 1) +
+    w.expectancy_R * clamp((m.expR + 0.15) / 0.9, 0, 1) +
+    w.sharpe * clamp(m.sharpe / 2.4, 0, 1) +
+    w.wf_stability * m.wfStab +
+    w.sample * clamp(m.trades / 420, 0, 1) +
+    w.paper * clamp(m.paperTrades / 60, 0, 1) -
+    w.dd_penalty * clamp(m.maxDD / 38, 0, 1) -
+    w.oos_penalty * clamp(m.oosDeg / 30, 0, 1) +
+    (allowed ? 0.06 : -0.18) + clamp(shadow / 600, 0, 0.04);
+  return clamp(v, 0.02, 0.99);
+}
+
+export function rankAll(strategies: Strategy[], jitter = 0): { tops: RankSnapshot['tops'] } {
+  const tops = {} as RankSnapshot['tops'];
+  for (const r of REGIMES) {
+    let best = { stratId: '—', score: -1 };
+    for (const st of strategies) {
+      const sc = compositeOf(st.m, st.allowedRegimes.includes(r), st.shadowPnl) + (jitter ? rnd(-jitter, jitter) : 0);
+      st.scores[r] = sc;
+      if (sc > best.score) best = { stratId: st.id, score: sc };
+    }
+    tops[r] = best;
+  }
+  return { tops };
+}
+
+export function mkSnapshot(strategies: Strategy[]): RankSnapshot {
+  const { tops } = rankAll(strategies, 0.005);
+  return {
+    id: nid('rank'), time: Date.now(), scoringVersion: SCORING_VERSION,
+    weights: { ...WEIGHTS }, tops,
+    byStrategy: Object.fromEntries(strategies.map((st) => [st.id, { ...st.scores }])),
+  };
+}
+
+/* ---------------- scanner / signals ---------------- */
+const SETUPS = ['BOS-CONTINUATION', 'CHoCH-REVERSAL', 'LIQ-SWEEP', 'FVG-FILL', 'BREAKOUT-RETEST', 'OB-REJECTION', 'VWAP-FADE', 'MOMENTUM-IMPULSE'] as const;
+export const SETUP_STRAT: Record<string, string> = {
+  'BOS-CONTINUATION': 'fvg-continuation', 'FVG-FILL': 'fvg-continuation',
+  'BREAKOUT-RETEST': 'london-breakout', 'LIQ-SWEEP': 'liq-sweep-choch',
+  'CHoCH-REVERSAL': 'liq-sweep-choch', 'OB-REJECTION': 'ob-sweep-reversal',
+  'VWAP-FADE': 'vwap-fade', 'MOMENTUM-IMPULSE': 'momentum-impulse',
+};
+
+export function mkScanRow(): ScanRow {
+  const sym = pick(SYMDEF).sym;
+  const setup = pick([...SETUPS]);
+  const dir: Dir = Math.random() < 0.5 ? 'LONG' : 'SHORT';
+  return {
+    id: nid('sc'), sym, setup, dir, score: rnd(46, 88), rr: rnd(1.6, 3.9),
+    regime: pick(REGIMES.slice(0, 4)), fit: Math.random() < 0.72,
+    status: 'WATCH', age: 0, newsRisk: pick(['LOW', 'LOW', 'LOW', 'ELEV', 'HIGH'] as const),
+  };
+}
+
+function openTrade(s: AppState, sym: SymbolState, stratId: string, setup: string, dir: Dir, score: number, manual = false): Trade {
+  const st = s.strategies.find((x) => x.id === stratId)!;
+  const risk = (equityMark(s) * s.settings.riskPct) / 100;
+  const slDist = sym.atr * 1.5;
+  const entry = sym.price;
+  const sl = dir === 'LONG' ? entry - slDist : entry + slDist;
+  const tps: [number, number, number] = dir === 'LONG'
+    ? [entry + slDist, entry + slDist * 2, entry + slDist * 3.2]
+    : [entry - slDist, entry - slDist * 2, entry - slDist * 3.2];
+  const lastRot = s.rotations.find((r) => r.status === 'EXECUTED' && r.regime === sym.regime);
+  return {
+    id: nid('tr'), time: Date.now(), sym: sym.sym, dir, stratId,
+    strategyFullId: `${stratId}@v${st.version}`,
+    rotationId: manual ? null : lastRot ? lastRot.id : null,
+    entry, sl, slInit: sl, tp: tps, risk, qty: +(risk / slDist).toFixed(2),
+    status: 'OPEN', rNow: 0, uPnl: 0, locked: 0, partials: 0, be: false, trailed: false,
+    stage: 'ENTRY', age: 0,
+    tags: [manual ? 'MANUAL' : setup, sym.regime, manual ? 'DISCRETIONARY' : `SCORE ${Math.round(score)}`],
+  };
+}
+
+function trySignal(s: AppState, rw: ScanRow, A: ActivityItem[]): SignalRecord {
+  const sym = s.symbols.find((z) => z.sym === rw.sym)!;
+  const st = s.strategies.find((x) => x.id === SETUP_STRAT[rw.setup]);
+  const setup = rw.setup;
+  const dir = rw.dir;
+  const slDist = sym.atr * 1.5;
+  const entry = sym.price;
+  const sl = dir === 'LONG' ? entry - slDist : entry + slDist;
+  const tps: [number, number, number] = dir === 'LONG'
+    ? [entry + slDist, entry + 2 * slDist, entry + 3.2 * slDist]
+    : [entry - slDist, entry - 2 * slDist, entry - 3.2 * slDist];
+  const sig: SignalRecord = {
+    id: nid('sig'), time: Date.now(), sym: sym.sym, dir, setup,
+    stratId: st ? st.id : 'manual', score: Math.round(rw.score), rr: +rw.rr.toFixed(1),
+    entry, sl, tp: tps, regime: sym.regime, verdict: 'REJECTED',
+  };
+  const set = s.settings;
+  let reject: string | null = null;
+  if (s.riskLocked) reject = 'RISK LOCK ACTIVE';
+  else if (!st || st.status === 'RETIRED' || st.status === 'CANDIDATE') reject = 'NO ELIGIBLE STRATEGY';
+  else if (s.open.length >= set.maxOpen) reject = `MAX OPEN REACHED (${set.maxOpen})`;
+  else if (s.cooldownLeft > 0) reject = `REVENGE COOLDOWN (${s.cooldownLeft}t)`;
+  else if (!st.allowedRegimes.includes(sym.regime)) reject = `REGIME MISMATCH (${sym.regime})`;
+  else if (rw.newsRisk === 'HIGH' || s.news.some((n) => n.impact === 'HIGH' && n.mins > 0 && n.mins < set.newsBlackout)) {
+    const n = s.news.find((x) => x.impact === 'HIGH' && x.mins > 0);
+    reject = `NEWS BLACKOUT — ${n ? `${n.event} T-${Math.ceil(n.mins)}m` : 'HIGH IMPACT WINDOW'}`;
+  } else if (rw.rr < set.minRR) reject = `RR ${rw.rr.toFixed(1)} < ${set.minRR.toFixed(1)}`;
+  else if (rw.score < set.minScore) reject = `SCORE ${Math.round(rw.score)} < ${set.minScore}`;
+
+  if (reject) {
+    sig.verdict = 'REJECTED'; sig.reason = reject;
+    s.signals.unshift(sig);
+    A.push(mkAct('info', `SIGNAL REJECTED ${sym.sym} ${setup} ${dir} — ${reject}`, 'VALIDATOR'));
+  } else {
+    sig.verdict = 'EXECUTED';
+    s.signals.unshift(sig);
+    s.open.unshift(openTrade(s, sym, st!.id, setup, dir, rw.score));
+    A.push(mkAct('ok', `SIGNAL EXECUTED ${sym.sym} ${setup} ${dir} — score ${sig.score}, RR ${sig.rr}`, 'EXECUTION'));
+    s.toasts.push(mkToast('ok', `${sym.sym} ${dir} — ${setup} filled (paper)`));
+  }
+  s.signals = s.signals.slice(0, 40);
+  return sig;
+}
+
+/* ---------------- learning ---------------- */
+function mkInsight(s: AppState): Insight {
+  const st = pick(s.strategies.filter((x) => x.status !== 'RETIRED'));
+  const sym = pick(s.symbols);
+  const kinds: Insight['kind'][] = ['EDGE', 'DECAY', 'ANOMALY', 'REGIME'];
+  const kind = pick(kinds);
+  const templates: Record<Insight['kind'], string[]> = {
+    EDGE: [
+      `${st.name}: expectancy lifts to +${rnd(0.5, 1.1).toFixed(2)}R when ${sym.sym} regime holds ${pick(['TRENDING', 'RANGING'])} ≥ 3 sessions`,
+      `Partial-at-TP1 + BE on ${sym.sym} improves realised win-rate by ${(rnd(4, 9)).toFixed(1)}pts across last ${Math.floor(rnd(20, 60))} trades`,
+    ],
+    DECAY: [
+      `${st.name} expectancy decays to +${rnd(0.05, 0.3).toFixed(2)}R when sentiment < 35 — filter recommended`,
+      `${sym.sym} setups underperform ${rnd(18, 34).toFixed(0)}% during roll-off hours (21:00–00:00 UTC)`,
+    ],
+    ANOMALY: [
+      `Slippage on ${sym.sym} ${pick(['breakouts', 'sweeps'])} ${(rnd(1.5, 4)).toFixed(1)}× baseline after HIGH impact prints`,
+      `Signal density spike on ${sym.sym} with ${Math.floor(rnd(3, 7))} rejects in window — possible chop regime`,
+    ],
+    REGIME: [
+      `${sym.sym} regime persistence ${(rnd(40, 80)).toFixed(0)}% over last 40 bars — ${sym.regime} bias reliable`,
+      `Cross-asset vol coupling rising: ${sym.sym} HIGH_VOL now co-occurs with XAUUSD ${(rnd(50, 75)).toFixed(0)}%`,
+    ],
+  };
+  return {
+    id: nid('ins'), time: Date.now(), kind,
+    text: pick(templates[kind]), conf: rnd(0.55, 0.94),
+    source: `memory-scan · ${Math.floor(rnd(120, 1400))} records`,
+  };
+}
+
+function ruleFrom(ins: Insight): string {
+  const head = ins.text.split(':')[0];
+  return `Gate ${head}: require conf ≥ 0.70 and regime confirmation before entry sizing`;
+}
+
+/* ---------------- seed state ---------------- */
+function seedClosed(): Trade[] {
+  const out: Trade[] = [];
+  const ids = ['london-breakout', 'fvg-continuation', 'ob-sweep-reversal', 'vwap-fade', 'liq-sweep-choch', 'momentum-impulse'];
+  for (let i = 0; i < 26; i++) {
+    const stratId = pick(ids);
+    const def = pick(SYMDEF);
+    const win = Math.random() < 0.56;
+    const be = !win && Math.random() < 0.4;
+    const r = win ? rnd(0.9, 3.1) : be ? -rnd(0, 0.15) : -1;
+    const risk = rnd(150, 215);
+    const time = Date.now() - rnd(0.2, 13.5) * 86400000;
+    const dir: Dir = Math.random() < 0.5 ? 'LONG' : 'SHORT';
+    const entry = def.base * (1 + rnd(-0.006, 0.006));
+    out.push({
+      id: nid('tr'), time, closeTime: time + rnd(0.5, 9) * 3600000, sym: def.sym, dir,
+      stratId, strategyFullId: `${stratId}@v${Math.floor(rnd(3, 9))}`,
+      rotationId: Math.random() < 0.4 ? 'rot-hist' : null,
+      entry, sl: 0, slInit: 0, tp: [0, 0, 0], risk: +risk.toFixed(2), qty: rnd(0.4, 6),
+      status: 'CLOSED', rNow: r, uPnl: 0, locked: 0, age: 0, partials: win ? (r > 1.8 ? 0.75 : 0.5) : 0,
+      be, trailed: win && r > 2, stage: 'DONE',
+      exit: entry * (1 + (dir === 'LONG' ? 1 : -1) * r * 0.004), r: +r.toFixed(2),
+      pnl: +(r * risk).toFixed(2),
+      tags: [
+        win ? (r > 2 ? 'RUNNER' : 'TP1+BE') : be ? 'BE-EXIT' : 'SL',
+        pick(['LONDON', 'NEW YORK', 'ASIA']),
+        ...(Math.random() < 0.3 ? ['A+SETUP'] : []),
+        ...(be ? ['BE'] : []),
+      ],
+    });
+  }
+  return out.sort((a, b) => b.time - a.time);
+}
+
+function seedNews(): NewsItem[] {
+  const mk = (mins: number, cur: string, event: string, impact: NewsItem['impact'], forecast: string, previous: string): NewsItem =>
+    ({ id: nid('nw'), time: Date.now(), cur, event, impact, forecast, previous, actual: null, mins });
+  return [
+    mk(18, 'USD', 'Core CPI m/m', 'HIGH', '0.3%', '0.3%'),
+    mk(64, 'USD', 'FOMC Rate Decision', 'HIGH', '5.50%', '5.50%'),
+    mk(96, 'GBP', 'GDP m/m', 'MED', '0.2%', '0.1%'),
+    mk(142, 'EUR', 'ECB Lagarde Speech', 'MED', '—', '—'),
+    mk(236, 'USD', 'Crude Oil Inventories', 'MED', '-1.2M', '-3.4M'),
+    mk(355, 'JPY', 'BoJ Meeting Minutes', 'LOW', '—', '—'),
+  ];
+}
+
+function seedActivity(): ActivityItem[] {
+  const base = Date.now();
+  const mk = (m: number, level: ActivityItem['level'], text: string, module: string): ActivityItem =>
+    ({ id: nid('a'), time: base - m * 60000, level, text, module });
+  return [
+    mk(1, 'ok', 'TP1 partial filled XAUUSD LONG +0.5R — stop moved to BE', 'EXECUTION'),
+    mk(4, 'info', 'RankSnapshot ' + SCORING_VERSION + ' written — 8 strategies × 5 regimes', 'RANKER'),
+    mk(7, 'warn', 'AUTO-ROTATOR proposal raised: vwap-fade@v4 vs ob-sweep-reversal@v9 (RANGING)', 'ROTATOR'),
+    mk(12, 'info', 'Regime change NAS100 → TRENDING (conf 81%)', 'SCANNER'),
+    mk(16, 'ok', 'Insight promoted to proposal — awaiting operator approval', 'LEARNING'),
+    mk(22, 'info', 'STANDBY shadow ledger synced — vwap-fade +$118 hypothetical', 'MEMORY'),
+    mk(28, 'warn', 'NEWS: Core CPI T-20m — blackout window armed', 'SENTINEL'),
+    mk(35, 'info', 'Walk-forward stability re-scored for london-breakout@v7: 0.81', 'BACKTEST'),
+    mk(41, 'ok', 'Risk check passed — daily loss 0.4% of 3.0% budget', 'RISK'),
+    mk(50, 'info', 'Session handover LONDON → NEW YORK — scanner sensitivity +', 'SCANNER'),
+  ];
+}
+
+export function defaultSettings(): Settings {
+  return {
+    mode: 'PAPER', minScore: 72, minRR: 2, riskPct: 0.75, dailyLossPct: 3,
+    maxOpen: 3, cooldownTicks: 10, newsBlackout: 20, motion: true,
+  };
+}
+
+export function seedState(settings?: Partial<Settings>): AppState {
+  const set = { ...defaultSettings(), ...(settings ?? {}) };
+  const symbols = seedSymbols();
+  const strategies = seedStrategies();
+  rankAll(strategies);
+  const closed = seedClosed();
+
+  const mkOpen = (symSym: string, stratId: string, dir: Dir, r0: number): Trade => {
+    const z = symbols.find((x) => x.sym === symSym)!;
+    const t = openTradeBase(z, stratId, dir, strategies);
+    const moved = z.atr * r0 * 1.5;
+    if (dir === 'LONG') { z.price = t.entry + moved; } else { z.price = t.entry - moved; }
+    t.rNow = r0;
+    t.uPnl = +(t.risk * r0 * (1 - t.partials)).toFixed(2);
+    if (r0 > 1) { t.partials = 0.5; t.be = true; t.sl = t.entry; t.stage = 'TP1'; t.locked = +(t.risk * 0.5).toFixed(2); t.tags.push('TP1+BE'); }
+    return t;
+  };
+  const open = [
+    mkOpen('XAUUSD', 'london-breakout', 'LONG', 0.8),
+    mkOpen('NAS100', 'fvg-continuation', 'SHORT', -0.3),
+  ];
+
+  const realizedToday = 214.6 + open.reduce((a, t) => a + t.locked, 0);
+  let eq = 24180;
+  const equityHist: number[] = [];
+  for (let i = 0; i < 240; i++) {
+    eq += rnd(-64, 74) + (i > 90 && i < 140 ? -26 : 8);
+    equityHist.push(+eq.toFixed(2));
+  }
+  equityHist.push(+(25000 + realizedToday + open.reduce((a, t) => a + t.uPnl, 0)).toFixed(2));
+
+  const pending: RotationEvent = {
+    id: 'rot-0042', tick: -999, time: Date.now() - 7 * 60000, regime: 'RANGING',
+    fromId: 'ob-sweep-reversal', fromVer: 9, toId: 'vwap-fade', toVer: 4,
+    margin: 0.083, oos: 9, paper: 58, coolOk: true, status: 'PROPOSED', approver: null,
+  };
+  const histRot: RotationEvent[] = [
+    { id: 'rot-0041', tick: -4000, time: Date.now() - 2.1 * 86400000, regime: 'TRENDING', fromId: 'ema-cross-legacy', fromVer: 12, toId: 'fvg-continuation', toVer: 5, margin: 0.141, oos: 6, paper: 51, coolOk: true, status: 'EXECUTED', approver: 'OPERATOR' },
+    { id: 'rot-0040', tick: -7600, time: Date.now() - 4.4 * 86400000, regime: 'HIGH_VOL', fromId: 'momentum-impulse', fromVer: 2, toId: 'ob-sweep-reversal', toVer: 9, margin: 0.112, oos: 11, paper: 72, coolOk: true, status: 'EXECUTED', approver: 'OPERATOR' },
+    { id: 'rot-0039', tick: -9100, time: Date.now() - 6.8 * 86400000, regime: 'EXPANSION', fromId: 'momentum-impulse', fromVer: 2, toId: 'london-breakout', toVer: 7, margin: 0.021, oos: 17, paper: 41, coolOk: false, status: 'REJECTED', approver: 'OPERATOR' },
+  ];
+
+  return {
+    t: 0, equityBase: 25000, realizedToday: +realizedToday.toFixed(2), equityHist,
+    symbols, strategies, open, closed,
+    signals: seedSignals(),
+    scan: Array.from({ length: 9 }, mkScanRow),
+    ranks: [mkSnapshot(strategies)],
+    rotations: [pending, ...histRot],
+    insights: [mkInsight, mkInsight, mkInsight, mkInsight, mkInsight].map((f) => f({ symbols, strategies } as unknown as AppState)),
+    rules: [
+      { id: nid('rule'), time: Date.now() - 3 * 60000, text: 'Gate vwap-fade: require sentiment ≥ 40 and regime RANGING conf ≥ 70 before entry', scope: 'ENTRY FILTER', status: 'PROPOSED', from: null },
+      { id: nid('rule'), time: Date.now() - 5 * 3600000, text: 'Halve size on XAUUSD when newsImpact > 60 for 15m post-release', scope: 'SIZE', status: 'ACTIVE', from: null },
+      { id: nid('rule'), time: Date.now() - 26 * 3600000, text: 'Block new entries 10m before/after HIGH impact calendar events', scope: 'SESSION', status: 'ACTIVE', from: null },
+      { id: nid('rule'), time: Date.now() - 3 * 86400000, text: 'EMA Cross Legacy: retirement confirmed — do not re-activate without full re-backtest', scope: 'REGIME GATE', status: 'ARCHIVED', from: null },
+    ],
+    news: seedNews(), sentiment: 61, newsImpact: 12, volIndex: rnd(14, 22),
+    memory: [
+      mkMem('REGIME', 'NAS100 → TRENDING conf 81% — FVG Continuation preferred', 90),
+      mkMem('EXECUTION', 'XAUUSD LONG runner active — trailing 1.1×ATR after TP2', 120),
+      mkMem('NEWS', 'Core CPI in <20m — blackout armed, sizing ×0.5 post-release', 60),
+      mkMem('RANK', 'vwap-fade leads RANGING composite by +0.083 — proposal pending', 150),
+      mkMem('RISK', 'Daily P&L +0.86% — 34% of loss budget consumed', 100),
+    ],
+    activity: seedActivity(),
+    settings: set,
+    riskLocked: false, lockReason: null, lockTick: 0,
+    consLosses: 0, cooldownLeft: 0,
+    toasts: [], paused: false,
+    ui: { view: 'command', termSym: 'XAUUSD' },
+  };
+}
+
+function openTradeBase(z: SymbolState, stratId: string, dir: Dir, strategies: Strategy[]): Trade {
+  const st = strategies.find((x) => x.id === stratId)!;
+  const entry = z.price * (1 + (dir === 'LONG' ? -1 : 1) * rnd(0.0015, 0.004));
+  const slDist = z.atr * 1.5;
+  const risk = 178;
+  return {
+    id: nid('tr'), time: Date.now() - rnd(0.4, 3) * 3600000, sym: z.sym, dir, stratId,
+    strategyFullId: `${stratId}@v${st.version}`, rotationId: 'rot-0041',
+    entry, sl: dir === 'LONG' ? entry - slDist : entry + slDist, slInit: dir === 'LONG' ? entry - slDist : entry + slDist,
+    tp: dir === 'LONG'
+      ? [entry + slDist, entry + 2 * slDist, entry + 3.2 * slDist]
+      : [entry - slDist, entry - 2 * slDist, entry - 3.2 * slDist],
+    risk, qty: +(risk / slDist).toFixed(2),
+    status: 'OPEN', rNow: 0, uPnl: 0, locked: 0, partials: 0, be: false, trailed: false,
+    stage: 'ENTRY', age: Math.floor(rnd(5, 40)), tags: [z.regime, 'SCORE ' + Math.floor(rnd(74, 90))],
+  };
+}
+
+function seedSignals(): SignalRecord[] {
+  const rows: Array<[string, string, Dir, number, number, 'EXECUTED' | 'REJECTED', string?]> = [
+    ['XAUUSD', 'LIQ-SWEEP', 'LONG', 88, 2.8, 'EXECUTED'],
+    ['NAS100', 'FVG-FILL', 'SHORT', 81, 2.4, 'EXECUTED'],
+    ['EURUSD', 'OB-REJECTION', 'LONG', 64, 2.2, 'REJECTED', 'SCORE 64 < 72'],
+    ['BTCUSD', 'MOMENTUM-IMPULSE', 'LONG', 76, 1.6, 'REJECTED', 'RR 1.6 < 2.0'],
+    ['GBPJPY', 'BREAKOUT-RETEST', 'SHORT', 79, 2.6, 'REJECTED', 'NEWS BLACKOUT — Core CPI T-14m'],
+    ['USOIL', 'VWAP-FADE', 'LONG', 74, 2.1, 'REJECTED', 'REGIME MISMATCH (TRENDING)'],
+    ['ETHUSD', 'BOS-CONTINUATION', 'LONG', 83, 2.9, 'EXECUTED'],
+    ['US30', 'CHoCH-REVERSAL', 'SHORT', 71, 2.3, 'REJECTED', 'MAX OPEN REACHED (3)'],
+  ];
+  return rows.map(([sym, setup, dir, score, rr, verdict, reason], i) => {
+    const def = SYMDEF.find((d) => d.sym === sym)!;
+    const sl = def.atr * 1.5;
+    return {
+      id: nid('sig'), time: Date.now() - (i + 1) * rnd(4, 14) * 60000, sym, setup, dir,
+      stratId: SETUP_STRAT[setup], score, rr, entry: def.base, sl: def.base - sl,
+      tp: [def.base + sl, def.base + 2 * sl, def.base + 3.2 * sl],
+      regime: pick(REGIMES.slice(0, 4)), verdict, reason,
+    };
+  });
+}
+
+/* ---------------- tick ---------------- */
+export function step(prev: AppState): AppState {
+  const s = structuredClone(prev);
+  s.t += 1;
+  const A: ActivityItem[] = [];
+  const memAdd: WorkingMem[] = [];
+  const set = s.settings;
+
+  /* market */
+  for (const z of s.symbols) {
+    const volMul = z.regime === 'HIGH_VOL' ? 2.3 : z.regime === 'EXPANSION' ? 1.65 : z.regime === 'UNCLEAR' ? 0.55 : 1;
+    const drift = z.regime === 'TRENDING' ? z.trend * z.atr * 0.1 : z.regime === 'EXPANSION' ? z.trend * z.atr * 0.16 : 0;
+    const revert = z.regime === 'RANGING' ? (z.anchor - z.price) * 0.05 : 0;
+    const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * z.atr * 2.4 : 0;
+    z.prev = z.price;
+    z.price = Math.max(z.price + drift + revert + (Math.random() - 0.5) * z.atr * 0.5 * volMul + shock, z.dayOpen * 0.9);
+    const last = z.candles[z.candles.length - 1];
+    last.c = z.price; last.h = Math.max(last.h, z.price); last.l = Math.min(last.l, z.price);
+    last.v += rnd(4, 44);
+    if (s.t % 12 === 0) {
+      z.candles.push({ t: last.t + 900_000, o: z.price, h: z.price, l: z.price, c: z.price, v: rnd(40, 160) });
+      if (z.candles.length > 185) z.candles.shift();
+      const trs = z.candles.slice(-15);
+      z.atr = trs.reduce((a, c, i) => i === 0 ? a : a + (c.h - c.l), 0) / (trs.length - 1);
+    }
+    if (Math.random() < 0.005) {
+      const next = pick(['TRENDING', 'TRENDING', 'RANGING', 'RANGING', 'EXPANSION', 'HIGH_VOL', 'UNCLEAR'] as Regime[]);
+      if (next !== z.regime) {
+        z.regime = next; z.regimeConf = rnd(56, 92); z.anchor = z.price;
+        if (Math.random() < 0.5) z.trend = z.trend === 1 ? -1 : 1;
+        A.push(mkAct('info', `Regime change ${z.sym} → ${next} (conf ${Math.round(z.regimeConf)}%)`, 'SCANNER'));
+        memAdd.push(mkMem('REGIME', `${z.sym} → ${next} — ${REGIME_POLICY[next]}`, 80));
+      }
+    }
+  }
+
+  /* sentiment / news */
+  s.sentiment = clamp(s.sentiment + rnd(-1.7, 1.7) + (50 - s.sentiment) * 0.02, 4, 96);
+  s.newsImpact = Math.max(0, s.newsImpact - 1.4);
+  s.volIndex = clamp(s.volIndex + rnd(-0.5, 0.55), 10, 42);
+  for (let i = 0; i < s.news.length; i++) {
+    const n = s.news[i];
+    if (n.mins > 0) {
+      n.mins -= 0.09;
+      if (n.mins <= 0 && !n.actual) {
+        const shock = rnd(-1, 1);
+        n.actual = n.forecast === '—' ? '—' : n.forecast;
+        n.mins = 0;
+        s.newsImpact = n.impact === 'HIGH' ? 100 : n.impact === 'MED' ? 55 : 25;
+        s.sentiment = clamp(s.sentiment + shock * (n.impact === 'HIGH' ? 14 : 6), 4, 96);
+        s.volIndex = clamp(s.volIndex + (n.impact === 'HIGH' ? 5 : 2), 10, 42);
+        A.push(mkAct(n.impact === 'HIGH' ? 'warn' : 'info', `NEWS RELEASED: ${n.cur} ${n.event} — actual ${n.actual}`, 'SENTINEL'));
+        memAdd.push(mkMem('NEWS', `${n.event} printed ${n.actual} — impact ${s.newsImpact}`, 70));
+        s.news[i] = { ...pick([
+          { cur: 'USD', event: 'Initial Jobless Claims', impact: 'MED' as const, forecast: '218K', previous: '221K' },
+          { cur: 'USD', event: 'Flash Manufacturing PMI', impact: 'MED' as const, forecast: '49.8', previous: '49.4' },
+          { cur: 'CAD', event: 'Core CPI y/y', impact: 'HIGH' as const, forecast: '2.9%', previous: '3.1%' },
+          { cur: 'EUR', event: 'German IFO Business Climate', impact: 'MED' as const, forecast: '87.2', previous: '86.9' },
+          { cur: 'USD', event: 'Fed Waller Speech', impact: 'HIGH' as const, forecast: '—', previous: '—' },
+        ]), id: nid('nw'), time: Date.now(), actual: null, mins: rnd(50, 420) };
+      }
+    }
+  }
+  s.news.sort((a, b) => a.mins - b.mins);
+
+  /* cooldown */
+  if (s.cooldownLeft > 0) s.cooldownLeft -= 1;
+
+  /* execution / trade manager */
+  const stillOpen: Trade[] = [];
+  for (const tr of s.open) {
+    const z = s.symbols.find((x) => x.sym === tr.sym)!;
+    const p = z.price;
+    tr.age += 1;
+    const rUnit = Math.abs(tr.entry - tr.slInit);
+    tr.rNow = +((tr.dir === 'LONG' ? p - tr.entry : tr.entry - p) / rUnit).toFixed(2);
+    tr.uPnl = +(tr.risk * tr.rNow * (1 - tr.partials)).toFixed(2);
+
+    let closedNow = false;
+    const hitSl = tr.dir === 'LONG' ? p <= tr.sl : p >= tr.sl;
+    const hitTp = (i: number) => (tr.dir === 'LONG' ? p >= tr.tp[i] : p <= tr.tp[i]);
+
+    if (hitSl) {
+      const lossPart = 1 - tr.partials;
+      const final = tr.be ? +(tr.risk * 0.04 * lossPart).toFixed(2) : +(-tr.risk * lossPart).toFixed(2);
+      closeTrade(s, tr, tr.sl, tr.be ? 0.04 * lossPart : -lossPart, +(final + tr.locked).toFixed(2), [...tr.tags, tr.be ? 'BE-EXIT' : 'SL'], A);
+      closedNow = true;
+    } else if (tr.stage === 'ENTRY' && hitTp(0)) {
+      tr.partials = 0.5; tr.locked = +(tr.risk * 0.5).toFixed(2); s.realizedToday = +(s.realizedToday + tr.locked).toFixed(2);
+      tr.be = true; tr.sl = tr.entry; tr.stage = 'TP1'; tr.tags.push('TP1+BE');
+      A.push(mkAct('ok', `TP1 partial ${tr.sym} ${tr.dir} +0.5R — stop → BE`, 'EXECUTION'));
+    } else if (tr.stage === 'TP1' && hitTp(1)) {
+      const add = +(tr.risk * 0.5).toFixed(2);
+      tr.partials = 0.75; tr.locked = +(tr.locked + add).toFixed(2); s.realizedToday = +(s.realizedToday + add).toFixed(2);
+      tr.trailed = true; tr.sl = tr.tp[0]; tr.stage = 'RUNNER'; tr.tags.push('TRAIL');
+      A.push(mkAct('ok', `TP2 partial ${tr.sym} ${tr.dir} +1.0R — runner trailing`, 'EXECUTION'));
+    } else if (hitTp(2)) {
+      const add = +(tr.risk * 0.25 * 3.2).toFixed(2);
+      closeTrade(s, tr, tr.tp[2], 1.8, +(tr.locked + add).toFixed(2), [...tr.tags, 'TP3'], A);
+      s.realizedToday = +(s.realizedToday + add).toFixed(2);
+      closedNow = true;
+    } else if (tr.age > 110 && Math.abs(tr.rNow) < 0.35) {
+      closeTrade(s, tr, p, tr.rNow, +(tr.locked + tr.risk * tr.rNow * (1 - tr.partials)).toFixed(2), [...tr.tags, 'TIME-EXIT'], A);
+      s.realizedToday = +(s.realizedToday + tr.risk * tr.rNow * (1 - tr.partials)).toFixed(2);
+      closedNow = true;
+    }
+    if (!closedNow) stillOpen.push(tr);
+  }
+  s.open = stillOpen;
+
+  /* scanner → signals */
+  for (const rw of s.scan) {
+    rw.age += 1;
+    if (rw.status === 'SPENT') {
+      if (rw.age > 8) Object.assign(rw, mkScanRow());
+      continue;
+    }
+    rw.score = clamp(rw.score + rnd(-2.2, 2.5), 38, 97);
+    const hi = s.news.some((n) => n.impact === 'HIGH' && n.mins > 0 && n.mins < set.newsBlackout);
+    rw.newsRisk = hi ? 'HIGH' : rw.newsRisk === 'HIGH' && Math.random() < 0.3 ? 'ELEV' : rw.newsRisk;
+    if (rw.status !== 'TRIGGERED') rw.status = rw.score >= set.minScore + 4 ? 'ARMED' : 'WATCH';
+    if (rw.status === 'ARMED' && rw.score >= set.minScore + 8 && Math.random() < 0.24) {
+      trySignal(s, rw, A);
+      rw.status = 'TRIGGERED'; rw.age = 0;
+    }
+  }
+
+  /* ranker + auto-rotator */
+  if (s.t % 26 === 0) {
+    s.ranks.unshift(mkSnapshot(s.strategies));
+    s.ranks = s.ranks.slice(0, 8);
+    const latestExec = s.rotations.find((r) => r.status === 'EXECUTED');
+    const coolOk = !latestExec || s.t - latestExec.tick > 300;
+    if (!s.rotations.some((r) => r.status === 'PROPOSED')) {
+      for (const r of REGIMES) {
+        if (r === 'UNCLEAR') continue;
+        const sorted = (arr: Strategy[]) => [...arr].sort((a, b) => (b.scores[r] ?? 0) - (a.scores[r] ?? 0));
+        const inc = sorted(s.strategies.filter((x) => x.status === 'ACTIVE' && x.allowedRegimes.includes(r)))[0];
+        const chal = sorted(s.strategies.filter((x) => (x.status === 'STANDBY' || x.status === 'PAPER') && x.allowedRegimes.includes(r)))[0];
+        if (!inc || !chal) continue;
+        const margin = (chal.scores[r] ?? 0) - (inc.scores[r] ?? 0);
+        if (margin >= 0.06 && chal.m.trades >= 150 && chal.m.oosDeg <= 15 && chal.m.paperTrades >= 30 && coolOk && !s.riskLocked && Math.random() < 0.5) {
+          s.rotations.unshift({
+            id: nid('rot'), tick: s.t, time: Date.now(), regime: r,
+            fromId: inc.id, fromVer: inc.version, toId: chal.id, toVer: chal.version,
+            margin: +margin.toFixed(3), oos: chal.m.oosDeg, paper: chal.m.paperTrades,
+            coolOk, status: 'PROPOSED', approver: null,
+          });
+          A.push(mkAct('warn', `AUTO-ROTATOR proposal: ${chal.id}@v${chal.version} over ${inc.id}@v${inc.version} (${r}, Δ ${margin.toFixed(3)})`, 'ROTATOR'));
+          memAdd.push(mkMem('ROTATION', `${chal.id} challenges ${inc.id} in ${r} — approval required`, 120));
+          s.toasts.push(mkToast('warn', `Rotation proposed in ${r}: ${chal.id} → ACTIVE`));
+          break;
+        }
+      }
+    }
+  }
+  for (const st of s.strategies) if (st.status === 'STANDBY') st.shadowPnl = +(st.shadowPnl + rnd(-7, 9)).toFixed(2);
+
+  /* learning */
+  if (s.t % 16 === 0 && Math.random() < 0.5) {
+    const ins = mkInsight(s);
+    s.insights.unshift(ins);
+    s.insights = s.insights.slice(0, 24);
+    A.push(mkAct('info', `Insight [${ins.kind}] ${ins.text.slice(0, 72)}…`, 'LEARNING'));
+    if (Math.random() < 0.3 && s.rules.filter((r) => r.status === 'PROPOSED').length < 2) {
+      s.rules.unshift({ id: nid('rule'), time: Date.now(), text: ruleFrom(ins), scope: pick(['ENTRY FILTER', 'SIZE', 'SESSION', 'REGIME GATE']), status: 'PROPOSED', from: ins.id });
+      A.push(mkAct('warn', 'ProceduralRule proposed — gated pending approval', 'LEARNING'));
+      s.toasts.push(mkToast('info', 'Learning: new rule proposal awaiting approval'));
+    }
+  }
+
+  /* working memory */
+  for (const m of s.memory) m.ttl -= 1;
+  s.memory = [...memAdd, ...s.memory].filter((m) => m.ttl > 0).slice(0, 8);
+
+  /* risk engine */
+  const limit = (s.equityBase * set.dailyLossPct) / 100;
+  if (!s.riskLocked && s.realizedToday <= -limit) {
+    s.riskLocked = true; s.lockReason = `DAILY LOSS LIMIT ${set.dailyLossPct}%`; s.lockTick = s.t;
+    A.push(mkAct('crit', `RISK LOCK ENGAGED — daily loss ${money(Math.abs(s.realizedToday))} exceeded ${set.dailyLossPct}% budget`, 'RISK'));
+    memAdd.push(mkMem('RISK', 'Trading halted — daily loss limit breached', 200));
+    s.toasts.push(mkToast('crit', 'RISK LOCK — trading halted for session'));
+  }
+  if (s.riskLocked && s.t - s.lockTick > 70) {
+    s.riskLocked = false; s.lockReason = null;
+    A.push(mkAct('ok', 'Risk lock auto-released — cooldown elapsed, limits re-armed', 'RISK'));
+    s.toasts.push(mkToast('ok', 'Risk lock released'));
+  }
+
+  /* equity mark */
+  s.equityHist.push(+equityMark(s).toFixed(2));
+  if (s.equityHist.length > 280) s.equityHist.shift();
+  s.activity = [...A.reverse(), ...s.activity].slice(0, 70);
+  return s;
+}
+
+function closeTrade(s: AppState, tr: Trade, exit: number, r: number, pnl: number, tags: string[], A: ActivityItem[]) {
+  tr.status = 'CLOSED'; tr.closeTime = Date.now(); tr.exit = exit; tr.r = +r.toFixed(2);
+  tr.pnl = +pnl.toFixed(2); tr.tags = tags; tr.stage = 'DONE'; tr.uPnl = 0;
+  s.closed.unshift(tr);
+  s.closed = s.closed.slice(0, 120);
+  s.realizedToday = +(s.realizedToday + (pnl - tr.locked)).toFixed(2);
+  s.consLosses = tr.pnl < 0 ? s.consLosses + 1 : 0;
+  if (s.consLosses >= 2 && s.cooldownLeft <= 0) {
+    s.cooldownLeft = s.settings.cooldownTicks;
+    A.push(mkAct('warn', `REVENGE BLOCK — 2 consecutive losses, entries paused ${s.settings.cooldownTicks} ticks`, 'RISK'));
+  }
+  A.push(mkAct(tr.pnl >= 0 ? 'ok' : 'warn', `TRADE CLOSED ${tr.sym} ${tr.dir} ${tr.strategyFullId} — ${sgnMoney(tr.pnl)} (${sgn(tr.r)}R)`, 'EXECUTION'));
+  if (tr.pnl >= tr.risk * 1.8) s.toasts.push(mkToast('ok', `Runner paid: ${tr.sym} ${sgnMoney(tr.pnl)}`));
+}
+
+/* ---------------- operator actions (mutate clone) ---------------- */
+export function approveRotation(s: AppState) {
+  const rot = s.rotations.find((r) => r.status === 'PROPOSED');
+  if (!rot) return;
+  rot.status = 'EXECUTED'; rot.approver = 'OPERATOR';
+  const from = s.strategies.find((x) => x.id === rot.fromId);
+  const to = s.strategies.find((x) => x.id === rot.toId);
+  if (from) from.status = 'STANDBY';
+  if (to) { to.status = 'ACTIVE'; to.version += 1; }
+  s.activity.unshift(mkAct('ok', `ROTATION EXECUTED (${rot.regime}): ${rot.fromId} → STANDBY, ${rot.toId}@v${to?.version} → ACTIVE — versioned, rollback available`, 'ROTATOR'));
+  s.memory.unshift(mkMem('ROTATION', `${rot.toId}@v${to?.version} now ACTIVE in ${rot.regime} — immutable event ${rot.id}`, 160));
+  s.toasts.push(mkToast('ok', `Rotation live: ${rot.toId} → ACTIVE (${rot.regime})`));
+}
+
+export function rejectRotation(s: AppState, why: string) {
+  const rot = s.rotations.find((r) => r.status === 'PROPOSED');
+  if (!rot) return;
+  rot.status = 'REJECTED'; rot.approver = 'OPERATOR';
+  s.activity.unshift(mkAct('info', `Rotation rejected (${rot.regime}): ${rot.toId} — ${why}`, 'ROTATOR'));
+  s.toasts.push(mkToast('info', `Rotation rejected — ${rot.toId} stays ${rot.toId === 'vwap-fade' ? 'STANDBY' : 'bench'}`));
+}
+
+export function approveRule(s: AppState, id: string) {
+  const r = s.rules.find((x) => x.id === id);
+  if (!r) return;
+  r.status = 'ACTIVE';
+  s.activity.unshift(mkAct('ok', `PROCEDURAL RULE WRITTEN [${r.scope}] — ${r.text.slice(0, 80)}`, 'LEARNING'));
+  s.memory.unshift(mkMem('RULE', `Rule active: ${r.text.slice(0, 70)}…`, 140));
+  s.toasts.push(mkToast('ok', 'Rule approved & written to procedural memory'));
+}
+
+export function rejectRule(s: AppState, id: string) {
+  const r = s.rules.find((x) => x.id === id);
+  if (!r) return;
+  r.status = 'ARCHIVED';
+  s.activity.unshift(mkAct('info', `Rule proposal archived [${r.scope}] — ${r.text.slice(0, 70)}`, 'LEARNING'));
+}
+
+export function forceScan(s: AppState) {
+  s.scan = Array.from({ length: 9 }, mkScanRow).map((r) => ({ ...r, score: clamp(r.score + 6, 40, 96) }));
+  s.activity.unshift(mkAct('ok', `SCANNER SWEEP complete — ${s.scan.filter((r) => r.score >= s.settings.minScore).length} setups above score gate`, 'SCANNER'));
+  s.toasts.push(mkToast('info', 'Scanner sweep complete'));
+}
+
+export function snapshotNow(s: AppState) {
+  s.ranks.unshift(mkSnapshot(s.strategies));
+  s.ranks = s.ranks.slice(0, 8);
+  s.activity.unshift(mkAct('ok', `RankSnapshot ${SCORING_VERSION} written on demand — weights unchanged`, 'RANKER'));
+  s.toasts.push(mkToast('ok', 'Rank snapshot written'));
+}
+
+export function setLock(s: AppState, on: boolean) {
+  s.riskLocked = on;
+  s.lockReason = on ? 'MANUAL OPERATOR LOCK' : null;
+  s.lockTick = s.t;
+  s.activity.unshift(mkAct(on ? 'crit' : 'ok', on ? 'RISK LOCK manually engaged by operator' : 'Risk lock released by operator', 'RISK'));
+  s.toasts.push(mkToast(on ? 'warn' : 'ok', on ? 'Manual risk lock engaged' : 'Risk lock released'));
+}
+
+export function manualOrder(s: AppState, sym: string, dir: Dir) {
+  const z = s.symbols.find((x) => x.sym === sym);
+  if (!z) return;
+  if (s.riskLocked) { s.toasts.push(mkToast('crit', 'Order blocked — risk lock active')); return; }
+  if (s.open.length >= s.settings.maxOpen) { s.toasts.push(mkToast('warn', 'Order blocked — max open positions reached')); return; }
+  const tr = openTrade(s, z, 'manual-discretionary', 'MANUAL', dir, 0, true);
+  tr.strategyFullId = 'manual@discretionary';
+  s.open.unshift(tr);
+  s.activity.unshift(mkAct('warn', `MANUAL ORDER ${sym} ${dir} — discretionary, outside strategy universe`, 'EXECUTION'));
+  s.toasts.push(mkToast('ok', `Manual ${dir} ${sym} filled (paper)`));
+}
+
+export function closeManual(s: AppState, id: string) {
+  const idx = s.open.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const tr = s.open[idx];
+  const z = s.symbols.find((x) => x.sym === tr.sym)!;
+  const pnl = +(tr.locked + tr.risk * tr.rNow * (1 - tr.partials)).toFixed(2);
+  s.open.splice(idx, 1);
+  closeTrade(s, tr, z.price, tr.rNow, pnl, [...tr.tags, 'MANUAL-CLOSE'], s.activity);
+  s.toasts.push(mkToast('info', `Position flattened: ${tr.sym} ${sgnMoney(pnl)}`));
+}
+
+export function exportCsv(s: AppState): string {
+  const head = 'id,time,sym,dir,strategy,rotation_id,r,pnl,tags';
+  const rows = s.closed.map((t) =>
+    [t.id, new Date(t.time).toISOString(), t.sym, t.dir, t.strategyFullId, t.rotationId ?? '', t.r ?? 0, t.pnl ?? 0, `"${t.tags.join('|')}"`].join(','));
+  return [head, ...rows].join('\n');
+}
+
+export type { ProceduralRule, Insight, NewsItem };

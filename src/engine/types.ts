@@ -1,0 +1,120 @@
+export type Regime = 'TRENDING' | 'RANGING' | 'EXPANSION' | 'HIGH_VOL' | 'UNCLEAR';
+export type Dir = 'LONG' | 'SHORT';
+export type StratStatus = 'ACTIVE' | 'STANDBY' | 'PAPER' | 'RETIRED' | 'CANDIDATE';
+export type RiskProfile = 'LOW' | 'MED' | 'AGGRO';
+
+export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
+
+export interface SymbolState {
+  sym: string; name: string; cls: string; dp: number;
+  price: number; prev: number; dayOpen: number; spread: number; atr: number;
+  candles: Candle[]; regime: Regime; regimeConf: number; trend: 1 | -1; anchor: number;
+}
+
+export interface StrategyMetrics {
+  pf: number; expR: number; sharpe: number; wr: number; maxDD: number;
+  trades: number; oosDeg: number; wfStab: number; paperTrades: number;
+}
+
+export interface Strategy {
+  id: string; name: string; version: number; status: StratStatus; family: string;
+  allowedRegimes: Regime[]; risk: RiskProfile; params: Record<string, number>;
+  m: StrategyMetrics; shadowPnl: number;
+  scores: Partial<Record<Regime, number>>;
+}
+
+export interface Trade {
+  id: string; time: number; sym: string; dir: Dir;
+  stratId: string; strategyFullId: string; rotationId: string | null;
+  entry: number; sl: number; slInit: number; tp: [number, number, number];
+  risk: number; qty: number;
+  status: 'OPEN' | 'CLOSED';
+  rNow: number; uPnl: number; locked: number; partials: number;
+  be: boolean; trailed: boolean; stage: 'ENTRY' | 'TP1' | 'RUNNER' | 'DONE'; age: number;
+  closeTime?: number; exit?: number; r?: number; pnl?: number; tags: string[];
+}
+
+export interface SignalRecord {
+  id: string; time: number; sym: string; dir: Dir; setup: string; stratId: string;
+  score: number; rr: number; entry: number; sl: number; tp: [number, number, number];
+  regime: Regime; verdict: 'EXECUTED' | 'REJECTED'; reason?: string;
+}
+
+export interface RankSnapshot {
+  id: string; time: number; scoringVersion: string;
+  weights: Record<string, number>;
+  tops: Record<Regime, { stratId: string; score: number }>;
+  byStrategy: Record<string, Partial<Record<Regime, number>>>;
+}
+
+export interface RotationEvent {
+  id: string; tick: number; time: number; regime: Regime;
+  fromId: string; fromVer: number; toId: string; toVer: number;
+  margin: number; oos: number; paper: number; coolOk: boolean;
+  status: 'PROPOSED' | 'EXECUTED' | 'REJECTED'; approver: string | null;
+}
+
+export interface Insight {
+  id: string; time: number; kind: 'EDGE' | 'DECAY' | 'ANOMALY' | 'REGIME';
+  text: string; conf: number; source: string;
+}
+
+export interface ProceduralRule {
+  id: string; time: number; text: string; scope: string;
+  status: 'ACTIVE' | 'PROPOSED' | 'ARCHIVED'; from: string | null;
+}
+
+export interface NewsItem {
+  id: string; time: number; cur: string; event: string;
+  impact: 'HIGH' | 'MED' | 'LOW'; forecast: string; previous: string;
+  actual: string | null; mins: number;
+}
+
+export interface WorkingMem {
+  id: string; time: number; kind: string; text: string; ttl: number; max: number;
+}
+
+export interface ActivityItem {
+  id: string; time: number; level: 'info' | 'ok' | 'warn' | 'crit';
+  text: string; module: string;
+}
+
+export interface Toast { id: string; level: 'info' | 'ok' | 'warn' | 'crit'; text: string }
+
+export interface ScanRow {
+  id: string; sym: string; setup: string; dir: Dir; score: number; rr: number;
+  regime: Regime; fit: boolean; status: 'WATCH' | 'ARMED' | 'TRIGGERED' | 'SPENT';
+  age: number; newsRisk: 'LOW' | 'ELEV' | 'HIGH';
+}
+
+export interface Settings {
+  mode: 'PAPER' | 'LIVE';
+  minScore: number; minRR: number; riskPct: number; dailyLossPct: number;
+  maxOpen: number; cooldownTicks: number; newsBlackout: number; motion: boolean;
+}
+
+export interface UiState { view: string; termSym: string }
+
+export interface AppState {
+  t: number;
+  equityBase: number; realizedToday: number; equityHist: number[];
+  symbols: SymbolState[];
+  strategies: Strategy[];
+  open: Trade[]; closed: Trade[];
+  signals: SignalRecord[];
+  scan: ScanRow[];
+  ranks: RankSnapshot[];
+  rotations: RotationEvent[];
+  insights: Insight[];
+  rules: ProceduralRule[];
+  news: NewsItem[];
+  sentiment: number; newsImpact: number; volIndex: number;
+  memory: WorkingMem[];
+  activity: ActivityItem[];
+  settings: Settings;
+  riskLocked: boolean; lockReason: string | null; lockTick: number;
+  consLosses: number; cooldownLeft: number;
+  toasts: Toast[];
+  paused: boolean;
+  ui: UiState;
+}
