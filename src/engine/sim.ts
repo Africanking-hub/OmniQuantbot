@@ -290,14 +290,26 @@ export const SETUP_STRAT: Record<string, string> = {
   'ADX-RSI-PULLBACK': 'adx-rsi-pullback',
 };
 
-export function mkScanRow(): ScanRow {
-  const sym = pick(SYMDEF).sym;
-  const setup = pick([...SETUPS]);
+export function mkScanRow(symbols?: SymbolState[], strategies?: Strategy[]): ScanRow {
+  /* regime-aware: the scanner hunts setups whose strategy is actually allowed
+     in the symbol's MEASURED regime — mismatched hunts still occur (the validator
+     rejects them), keeping the gate honest */
+  const z = symbols ? pick(symbols) : null;
+  const sym = z ? z.sym : pick(SYMDEF).sym;
+  const regime = z ? z.regime : pick(REGIMES.slice(0, 4));
+  let setup: string = pick([...SETUPS]);
+  if (z && strategies && Math.random() < 0.78) {
+    const fitting = SETUPS.filter((sp) => {
+      const st = strategies.find((x) => x.id === SETUP_STRAT[sp]);
+      return st && st.status !== 'RETIRED' && st.status !== 'CANDIDATE' && st.allowedRegimes.includes(regime);
+    });
+    if (fitting.length) setup = pick(fitting);
+  }
   const dir: Dir = Math.random() < 0.5 ? 'LONG' : 'SHORT';
   return {
-    id: nid('sc'), sym, setup, dir, score: rnd(46, 88), rr: rnd(1.6, 3.9),
-    regime: pick(REGIMES.slice(0, 4)), fit: Math.random() < 0.72,
-    status: 'WATCH', age: 0, newsRisk: pick(['LOW', 'LOW', 'LOW', 'ELEV', 'HIGH'] as const),
+    id: nid('sc'), sym, setup, dir, score: rnd(58, 94), rr: rnd(1.8, 4.2),
+    regime, fit: Math.random() < 0.72,
+    status: 'WATCH', age: 0, newsRisk: Math.random() < 0.12 ? 'HIGH' : Math.random() < 0.3 ? 'ELEV' : 'LOW',
   };
 }
 
@@ -498,7 +510,15 @@ export function seedState(settings?: Partial<Settings>): AppState {
     mkOpen('NAS100', 'fvg-continuation', 'SHORT', -0.3),
   ];
 
-  const realizedToday = 214.6 + open.reduce((a, t) => a + t.locked, 0);
+  /* mid-session state: the loss budget is partly spent, the burn path is real */
+  const realizedToday = -142.5 + open.reduce((a, t) => a + t.locked, 0);
+  const lossHist: number[] = [];
+  let burn = -18;
+  for (let i = 0; i < 90; i++) {
+    burn = Math.min(0, burn - (Math.random() < 0.3 ? rnd(0.5, 4.2) : rnd(-1.6, 0.4)));
+    lossHist.push(+burn.toFixed(2));
+  }
+  lossHist.push(+realizedToday.toFixed(2));
   let eq = 24180;
   const equityHist: number[] = [];
   for (let i = 0; i < 240; i++) {
@@ -519,10 +539,10 @@ export function seedState(settings?: Partial<Settings>): AppState {
   ];
 
   return {
-    t: 0, equityBase: 25000, realizedToday: +realizedToday.toFixed(2), equityHist,
+    t: 0, equityBase: 25000, realizedToday: +realizedToday.toFixed(2), equityHist, lossHist,
     symbols, strategies, open, closed,
     signals: seedSignals(),
-    scan: Array.from({ length: 9 }, mkScanRow),
+    scan: Array.from({ length: 9 }, () => mkScanRow(symbols, strategies)),
     ranks: [mkSnapshot(strategies)],
     rotations: [pending, ...histRot],
     insights: [mkInsight, mkInsight, mkInsight, mkInsight, mkInsight].map((f) => f({ symbols, strategies } as unknown as AppState)),
@@ -802,14 +822,14 @@ export function step(prev: AppState): AppState {
   for (const rw of s.scan) {
     rw.age += 1;
     if (rw.status === 'SPENT') {
-      if (rw.age > 8) Object.assign(rw, mkScanRow());
+      if (rw.age > 8) Object.assign(rw, mkScanRow(s.symbols, s.strategies));
       continue;
     }
     rw.score = clamp(rw.score + rnd(-2.2, 2.5), 38, 97);
     const hi = s.news.some((n) => n.impact === 'HIGH' && n.mins > 0 && n.mins < set.newsBlackout);
     rw.newsRisk = hi ? 'HIGH' : rw.newsRisk === 'HIGH' && Math.random() < 0.3 ? 'ELEV' : rw.newsRisk;
-    if (rw.status !== 'TRIGGERED') rw.status = rw.score >= set.minScore + 4 ? 'ARMED' : 'WATCH';
-    if (rw.status === 'ARMED' && rw.score >= set.minScore + 8 && Math.random() < 0.24) {
+    if (rw.status !== 'TRIGGERED') rw.status = rw.score >= set.minScore + 2 ? 'ARMED' : 'WATCH';
+    if (rw.status === 'ARMED' && rw.score >= set.minScore + 6 && Math.random() < 0.3) {
       trySignal(s, rw, A);
       rw.status = 'TRIGGERED'; rw.age = 0;
     }
@@ -1020,6 +1040,8 @@ export function step(prev: AppState): AppState {
   /* equity mark + buy&hold benchmark (NAS100, normalized to equity base) */
   s.equityHist.push(+equityMark(s).toFixed(2));
   if (s.equityHist.length > 280) s.equityHist.shift();
+  s.lossHist.push(Math.min(0, +s.realizedToday.toFixed(2)));
+  if (s.lossHist.length > 160) s.lossHist.shift();
   const nas = s.symbols.find((z) => z.sym === 'NAS100');
   if (nas) {
     s.benchHist.push(+((nas.price / nas.dayOpen) * s.equityBase).toFixed(2));
@@ -1101,7 +1123,7 @@ export function rejectRule(s: AppState, id: string) {
 }
 
 export function forceScan(s: AppState) {
-  s.scan = Array.from({ length: 9 }, mkScanRow).map((r) => ({ ...r, score: clamp(r.score + 6, 40, 96) }));
+  s.scan = Array.from({ length: 9 }, () => mkScanRow(s.symbols, s.strategies)).map((r) => ({ ...r, score: clamp(r.score + 6, 40, 96) }));
   s.activity.unshift(mkAct('ok', `SCANNER SWEEP complete — ${s.scan.filter((r) => r.score >= s.settings.minScore).length} setups above score gate`, 'SCANNER'));
   s.toasts.push(mkToast('info', 'Scanner sweep complete'));
 }

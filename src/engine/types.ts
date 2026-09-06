@@ -118,7 +118,7 @@ export interface UiState { view: string; termSym: string }
 
 export interface AppState {
   t: number;
-  equityBase: number; realizedToday: number; equityHist: number[];
+  equityBase: number; realizedToday: number; equityHist: number[]; lossHist: number[];
   symbols: SymbolState[];
   strategies: Strategy[];
   open: Trade[]; closed: Trade[];
