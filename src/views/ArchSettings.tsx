@@ -209,6 +209,13 @@ export function SettingsView() {
               </div>
               <Toggle on={set.motion} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { motion: v } })} />
             </div>
+            <div className="border-t border-line/60 pt-3 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] text-dim">Learning auto-approve</div>
+                <div className="text-[9px] text-faint">rules self-write after 6-tick review · rotations stay manual</div>
+              </div>
+              <Toggle on={set.autoApproveLearning} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoApproveLearning: v } })} />
+            </div>
           </div>
         </Panel>
       </Reveal>

@@ -1,6 +1,6 @@
 import { useApp } from '../store';
 import { ago, money, num, sgnMoney } from '../engine/sim';
-import { Badge, Bar, Btn, Dot, I, PHead, Panel, Reveal, Td, Th } from '../components/ui';
+import { Badge, Bar, Btn, Dot, I, PHead, Panel, Reveal, Td, Th, Toggle } from '../components/ui';
 
 /* ================= LEARNING LOOP ================= */
 export function LearningView() {
@@ -47,7 +47,10 @@ export function LearningView() {
             <span className="text-warn mt-0.5"><I n="shield" s={15} /></span>
             <p className="text-[11px] text-dim leading-relaxed">
               <span className="font-disp font-bold text-warn tracking-wider">GUARDRAIL —</span> a short loss streak will <span className="text-ink">never</span> auto-rewrite strategy logic.
-              The Learning Engine <span className="text-acc">proposes</span>; approval <span className="text-acc">writes</span>; every deploy is versioned with rollback.
+              Procedural rules {s.settings.autoApproveLearning
+                ? <><span className="text-up">auto-write</span> after a 6-tick review window (switch it off in this view or Settings).</>
+                : <>wait for <span className="text-acc">operator approval</span>.</>}{' '}
+              Rotations — the only path that touches strategy logic — <span className="text-warn">always require manual deploy</span>, versioned with rollback.
             </p>
           </div>
         </Panel>
@@ -78,30 +81,45 @@ export function LearningView() {
 
         {/* proposals */}
         <Reveal className="col-span-12 lg:col-span-4" d={110}>
-          <Panel hud className="h-full border-warn/30">
-            <PHead icon="gate" title="Approval Queue — Operator Required" right={<Badge tone={proposedRules.length + (pendingRot ? 1 : 0) > 0 ? 'warn' : 'up'}>{proposedRules.length + (pendingRot ? 1 : 0)} waiting</Badge>} />
+          <Panel hud className={`h-full ${s.settings.autoApproveLearning ? 'border-up/30' : 'border-warn/30'}`}>
+            <PHead icon="gate" title="Approval Queue" right={
+              <span className="flex items-center gap-2">
+                <Toggle on={s.settings.autoApproveLearning} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoApproveLearning: v } })} />
+                <span className={`label !text-[8.5px] ${s.settings.autoApproveLearning ? '!text-up' : '!text-warn'}`}>{s.settings.autoApproveLearning ? 'auto-approve rules' : 'manual gate'}</span>
+              </span>
+            } />
             <div className="p-3 space-y-2.5 max-h-[430px] overflow-y-auto">
               {pendingRot && (
                 <div className="border border-warn/50 rounded-[4px] px-3 py-2.5 bg-warn/5">
-                  <div className="flex items-center gap-2 mb-1"><Badge tone="warn">ROTATION</Badge><span className="num text-[9px] text-faint">{pendingRot.regime} · Δ{num(pendingRot.margin, 3)}</span></div>
+                  <div className="flex items-center gap-2 mb-1"><Badge tone="warn">ROTATION</Badge><span className="num text-[9px] text-faint">{pendingRot.regime} · Δ{num(pendingRot.margin, 3)}</span><Badge tone="warn">MANUAL ONLY</Badge></div>
                   <p className="text-[11px] text-dim">{pendingRot.fromId}@v{pendingRot.fromVer} → <span className="text-ink">{pendingRot.toId}@v{pendingRot.toVer}</span></p>
+                  <p className="text-[9.5px] text-faint mt-1">Strategy logic never auto-writes — operator deploy required.</p>
                   <Btn tone="acc" sm className="mt-2 w-full" onClick={() => d({ type: 'NAV', view: 'arena' })}><I n="trophy" s={10} /> Review in Strategy Arena</Btn>
                 </div>
               )}
-              {proposedRules.map((r) => (
-                <div key={r.id} className="border border-warn/50 rounded-[4px] px-3 py-2.5 bg-warn/5">
-                  <div className="flex items-center gap-2 mb-1"><Badge tone="warn">RULE</Badge><Badge tone="info">{r.scope}</Badge></div>
-                  <p className="text-[11px] text-dim leading-relaxed">{r.text}</p>
-                  <div className="flex gap-2 mt-2">
-                    <Btn tone="ok" sm className="flex-1" onClick={() => d({ type: 'APPROVE_RULE', id: r.id })}><I n="check" s={10} /> Write rule</Btn>
-                    <Btn tone="danger" sm className="flex-1" onClick={() => d({ type: 'REJECT_RULE', id: r.id })}><I n="x" s={10} /> Archive</Btn>
+              {proposedRules.map((r) => {
+                const left = Math.max(0, 6 - (s.t - (r.propTick ?? s.t)));
+                const auto = s.settings.autoApproveLearning;
+                return (
+                  <div key={r.id} className={`border rounded-[4px] px-3 py-2.5 ${auto ? 'border-up/40 bg-up/5' : 'border-warn/50 bg-warn/5'}`}>
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      <Badge tone={auto ? 'up' : 'warn'}>RULE</Badge><Badge tone="info">{r.scope}</Badge>
+                      {auto
+                        ? <span className="num text-[9px] text-up flex items-center gap-1 ml-auto"><Dot tone="up" pulse />auto-write in {left} tick{left === 1 ? '' : 's'}</span>
+                        : <span className="num text-[9px] text-warn ml-auto">gated · operator required</span>}
+                    </div>
+                    <p className="text-[11px] text-dim leading-relaxed">{r.text}</p>
+                    <div className="flex gap-2 mt-2">
+                      <Btn tone="ok" sm className="flex-1" onClick={() => d({ type: 'APPROVE_RULE', id: r.id })}><I n="check" s={10} /> Write now</Btn>
+                      <Btn tone="danger" sm className="flex-1" onClick={() => d({ type: 'REJECT_RULE', id: r.id })}><I n="x" s={10} /> Archive</Btn>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {proposedRules.length === 0 && !pendingRot && (
                 <div className="text-center py-10">
                   <I n="check" s={26} c="text-up mx-auto" />
-                  <p className="text-[11px] text-faint mt-2">Queue clear — engine keeps mining, approvals will surface here.</p>
+                  <p className="text-[11px] text-faint mt-2">Queue clear — engine keeps mining{s.settings.autoApproveLearning ? '; new rules auto-write after the review window' : ', approvals will surface here'}.</p>
                 </div>
               )}
             </div>

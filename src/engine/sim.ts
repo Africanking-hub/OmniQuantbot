@@ -362,7 +362,7 @@ function seedActivity(): ActivityItem[] {
 export function defaultSettings(): Settings {
   return {
     mode: 'PAPER', minScore: 72, minRR: 2, riskPct: 0.75, dailyLossPct: 3,
-    maxOpen: 3, cooldownTicks: 10, newsBlackout: 20, motion: true,
+    maxOpen: 3, cooldownTicks: 10, newsBlackout: 20, motion: true, autoApproveLearning: true,
   };
 }
 
@@ -417,7 +417,7 @@ export function seedState(settings?: Partial<Settings>): AppState {
     rotations: [pending, ...histRot],
     insights: [mkInsight, mkInsight, mkInsight, mkInsight, mkInsight].map((f) => f({ symbols, strategies } as unknown as AppState)),
     rules: [
-      { id: nid('rule'), time: Date.now() - 3 * 60000, text: 'Gate vwap-fade: require sentiment ≥ 40 and regime RANGING conf ≥ 70 before entry', scope: 'ENTRY FILTER', status: 'PROPOSED', from: null },
+      { id: nid('rule'), time: Date.now() - 3 * 60000, text: 'Gate vwap-fade: require sentiment ≥ 40 and regime RANGING conf ≥ 70 before entry', scope: 'ENTRY FILTER', status: 'PROPOSED', from: null, propTick: 0 },
       { id: nid('rule'), time: Date.now() - 5 * 3600000, text: 'Halve size on XAUUSD when newsImpact > 60 for 15m post-release', scope: 'SIZE', status: 'ACTIVE', from: null },
       { id: nid('rule'), time: Date.now() - 26 * 3600000, text: 'Block new entries 10m before/after HIGH impact calendar events', scope: 'SESSION', status: 'ACTIVE', from: null },
       { id: nid('rule'), time: Date.now() - 3 * 86400000, text: 'EMA Cross Legacy: retirement confirmed — do not re-activate without full re-backtest', scope: 'REGIME GATE', status: 'ARCHIVED', from: null },
@@ -706,9 +706,27 @@ export function step(prev: AppState): AppState {
     s.insights = s.insights.slice(0, 24);
     A.push(mkAct('info', `Insight [${ins.kind}] ${ins.text.slice(0, 72)}…`, 'LEARNING'));
     if (Math.random() < 0.3 && s.rules.filter((r) => r.status === 'PROPOSED').length < 2) {
-      s.rules.unshift({ id: nid('rule'), time: Date.now(), text: ruleFrom(ins), scope: pick(['ENTRY FILTER', 'SIZE', 'SESSION', 'REGIME GATE']), status: 'PROPOSED', from: ins.id });
-      A.push(mkAct('warn', 'ProceduralRule proposed — gated pending approval', 'LEARNING'));
-      s.toasts.push(mkToast('info', 'Learning: new rule proposal awaiting approval'));
+      s.rules.unshift({ id: nid('rule'), time: Date.now(), text: ruleFrom(ins), scope: pick(['ENTRY FILTER', 'SIZE', 'SESSION', 'REGIME GATE']), status: 'PROPOSED', from: ins.id, propTick: s.t });
+      if (set.autoApproveLearning) {
+        A.push(mkAct('info', 'ProceduralRule proposed — auto-approve window armed (6 ticks review)', 'LEARNING'));
+        s.toasts.push(mkToast('ok', 'Learning: rule proposed → auto-writes after review window'));
+      } else {
+        A.push(mkAct('warn', 'ProceduralRule proposed — gated pending approval', 'LEARNING'));
+        s.toasts.push(mkToast('info', 'Learning: new rule proposal awaiting approval'));
+      }
+    }
+  }
+
+  /* auto-approval pass — learning rules write themselves after the review window;
+     rotations are NEVER in this pass (strategy logic stays operator-gated) */
+  for (const r of s.rules) {
+    if (r.status !== 'PROPOSED') continue;
+    if (r.propTick === undefined) r.propTick = s.t; // legacy proposal: start its window now
+    if (set.autoApproveLearning && s.t - r.propTick >= 6) {
+      r.status = 'ACTIVE';
+      A.push(mkAct('ok', `RULE AUTO-APPROVED [${r.scope}] after review window — ${r.text.slice(0, 72)}…`, 'LEARNING'));
+      memAdd.push(mkMem('RULE', `Auto-approved rule live: ${r.text.slice(0, 70)}…`, 140));
+      s.toasts.push(mkToast('ok', `Rule auto-approved — ${r.scope}`));
     }
   }
 

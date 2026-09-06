@@ -205,18 +205,23 @@ export function MemoryView() {
         <Reveal d={60}>
           <div className="grid md:grid-cols-2 gap-3">
             {s.rules.map((r) => (
-              <Panel key={r.id} hud className={`p-3.5 ${r.status === 'PROPOSED' ? 'border-warn/40' : ''}`}>
+              <Panel key={r.id} hud className={`p-3.5 ${r.status === 'PROPOSED' ? (s.settings.autoApproveLearning ? 'border-up/40' : 'border-warn/40') : ''}`}>
                 <div className="flex items-center justify-between mb-2">
-                  <Badge tone={r.status === 'ACTIVE' ? 'up' : r.status === 'PROPOSED' ? 'warn' : 'dim'}>
-                    {r.status === 'PROPOSED' && <Dot tone="warn" pulse />}{r.status}
+                  <Badge tone={r.status === 'ACTIVE' ? 'up' : r.status === 'PROPOSED' ? (s.settings.autoApproveLearning ? 'up' : 'warn') : 'dim'}>
+                    {r.status === 'PROPOSED' && <Dot tone={s.settings.autoApproveLearning ? 'up' : 'warn'} pulse />}{r.status}
                   </Badge>
                   <Badge tone="info">{r.scope}</Badge>
                 </div>
                 <p className="text-[11.5px] text-dim leading-relaxed">{r.text}</p>
-                <div className="num text-[9px] text-faint mt-2">{ago(r.time)} ago{r.from ? ` · source ${r.from}` : ''}</div>
+                <div className="num text-[9px] text-faint mt-2">
+                  {ago(r.time)} ago{r.from ? ` · source ${r.from}` : ''}
+                  {r.status === 'PROPOSED' && s.settings.autoApproveLearning && (
+                    <span className="text-up"> · auto-writes in {Math.max(0, 6 - (s.t - (r.propTick ?? s.t)))}t</span>
+                  )}
+                </div>
                 {r.status === 'PROPOSED' && (
                   <div className="mt-2.5 flex gap-2">
-                    <Btn tone="ok" className="flex-1" onClick={() => d({ type: 'APPROVE_RULE', id: r.id })}><I n="check" s={10} /> Approve</Btn>
+                    <Btn tone="ok" className="flex-1" onClick={() => d({ type: 'APPROVE_RULE', id: r.id })}><I n="check" s={10} /> Write now</Btn>
                     <Btn tone="danger" className="flex-1" onClick={() => d({ type: 'REJECT_RULE', id: r.id })}><I n="x" s={10} /> Archive</Btn>
                   </div>
                 )}

@@ -71,6 +71,7 @@ export interface Insight {
 export interface ProceduralRule {
   id: string; time: number; text: string; scope: string;
   status: 'ACTIVE' | 'PROPOSED' | 'ARCHIVED'; from: string | null;
+  propTick?: number;
 }
 
 export interface NewsItem {
@@ -100,6 +101,7 @@ export interface Settings {
   mode: 'PAPER' | 'LIVE';
   minScore: number; minRR: number; riskPct: number; dailyLossPct: number;
   maxOpen: number; cooldownTicks: number; newsBlackout: number; motion: boolean;
+  autoApproveLearning: boolean;
 }
 
 export interface UiState { view: string; termSym: string }
