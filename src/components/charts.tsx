@@ -158,16 +158,21 @@ export function Candles({ candles, dp, overlay = null, n = 92 }: { candles: Cand
 }
 
 /* ---------------- equity area ---------------- */
-export function Equity({ points, base, h = 150 }: { points: number[]; base?: number; h?: number }) {
+export function Equity({ points, base, h = 150, compare }: { points: number[]; base?: number; h?: number; compare?: number[] }) {
   const gid = useId().replace(/[:]/g, '');
   const W = 1000;
   const H = 260;
-  const min = Math.min(...points);
-  const max = Math.max(...points);
+  /* benchmark series normalized so both start at the same level */
+  const cmp = compare && compare.length > 1 && compare[0] !== 0
+    ? compare.map((v) => v * (points[0] / compare[0]))
+    : null;
+  const min = Math.min(...points, ...(cmp ?? []));
+  const max = Math.max(...points, ...(cmp ?? []));
   const span = max - min || 1;
-  const x = (i: number) => (i / (points.length - 1)) * W;
+  const x = (i: number, n: number) => (i / (n - 1)) * W;
   const y = (v: number) => 12 + ((max - v) / span) * (H - 34);
-  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p).toFixed(1)}`).join(' ');
+  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i, points.length).toFixed(1)},${y(p).toFixed(1)}`).join(' ');
+  const cmpPath = cmp ? cmp.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i, cmp.length).toFixed(1)},${y(p).toFixed(1)}`).join(' ') : null;
   const lastP = points[points.length - 1];
   const up = lastP >= (base ?? points[0]);
   const col = up ? TONE.up : TONE.down;
@@ -186,6 +191,7 @@ export function Equity({ points, base, h = 150 }: { points: number[]; base?: num
         <line x1={0} x2={W} y1={y(base)} y2={y(base)} stroke="#5b6d8f" strokeWidth="1" strokeDasharray="4 5" opacity="0.7" />
       )}
       <path d={`${path} L${W},${H} L0,${H} Z`} fill={`url(#eg${gid})`} />
+      {cmpPath && <path d={cmpPath} fill="none" stroke="#8ea3c4" strokeWidth="1.4" strokeDasharray="6 6" opacity="0.65" />}
       <path d={path} fill="none" stroke={col} strokeWidth="2" style={{ filter: `drop-shadow(0 0 6px ${col}55)` }} />
       <circle cx={W} cy={y(lastP)} r="4" fill={col} className="glow-pulse" />
       <text x={8} y={20} fontSize="11" fill="#8ea3c4" fontFamily="IBM Plex Mono">{max.toFixed(0)}</text>

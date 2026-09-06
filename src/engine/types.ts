@@ -9,6 +9,7 @@ export interface SymbolState {
   sym: string; name: string; cls: string; dp: number;
   price: number; prev: number; dayOpen: number; spread: number; atr: number;
   candles: Candle[]; regime: Regime; regimeConf: number; trend: 1 | -1; anchor: number;
+  rets: number[]; shockLeft: number; shockPer: number;
   liveSym: string | null; liveRef: number | null; liveRebased: boolean;
 }
 
@@ -28,7 +29,7 @@ export interface StrategyMetrics {
 export interface Strategy {
   id: string; name: string; version: number; status: StratStatus; family: string;
   allowedRegimes: Regime[]; risk: RiskProfile; params: Record<string, number>;
-  m: StrategyMetrics; shadowPnl: number;
+  m: StrategyMetrics; shadowPnl: number; equityCurve: number[];
   scores: Partial<Record<Regime, number>>;
 }
 
@@ -77,8 +78,10 @@ export interface ProceduralRule {
 export interface NewsItem {
   id: string; time: number; cur: string; event: string;
   impact: 'HIGH' | 'MED' | 'LOW'; forecast: string; previous: string;
-  actual: string | null; mins: number;
+  actual: string | null; mins: number; syms: string[];
 }
+
+export interface Notif { id: string; time: number; level: 'info' | 'ok' | 'warn' | 'crit'; text: string; read: boolean }
 
 export interface WorkingMem {
   id: string; time: number; kind: string; text: string; ttl: number; max: number;
@@ -125,7 +128,7 @@ export interface AppState {
   settings: Settings;
   riskLocked: boolean; lockReason: string | null; lockTick: number;
   consLosses: number; cooldownLeft: number; tuneVer: number;
-  toasts: Toast[];
+  toasts: Toast[]; notifs: Notif[]; benchHist: number[];
   feed: FeedState;
   ui: UiState;
 }

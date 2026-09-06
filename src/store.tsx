@@ -23,6 +23,8 @@ export type Action =
   | { type: 'MANUAL_ORDER'; sym: string; dir: Dir }
   | { type: 'CLOSE_TRADE'; id: string }
   | { type: 'DISMISS_TOAST'; id: string }
+  | { type: 'NOTIFS_READ' }
+  | { type: 'NOTIFS_CLEAR' }
   | { type: 'RESET' }
   | { type: 'TOAST'; toast: Toast };
 
@@ -45,7 +47,19 @@ function loadSettings(): Partial<Settings> | undefined {
   } catch { return undefined; }
 }
 
+/* every toast also lands in the persistent notification drawer */
 function reducer(s: AppState, a: Action): AppState {
+  const next = coreReducer(s, a);
+  if (next.toasts.length) {
+    const fresh = next.toasts.filter((t) => !next.notifs.some((n) => n.id === t.id));
+    if (fresh.length) {
+      next.notifs = [...fresh.map((t) => ({ id: t.id, time: Date.now(), level: t.level, text: t.text, read: false })), ...next.notifs].slice(0, 45);
+    }
+  }
+  return next;
+}
+
+function coreReducer(s: AppState, a: Action): AppState {
   switch (a.type) {
     case 'TICK': {
       // 24/7 — the market never pauses; latest live quotes are absorbed on every beat
@@ -100,6 +114,13 @@ function reducer(s: AppState, a: Action): AppState {
     case 'CLOSE_TRADE': return clone(s, (c) => closeManual(c, a.id));
     case 'DISMISS_TOAST':
       return clone(s, (c) => { c.toasts = c.toasts.filter((t) => t.id !== a.id); });
+    case 'NOTIFS_READ':
+      return clone(s, (c) => { for (const n of c.notifs) n.read = true; });
+    case 'NOTIFS_CLEAR':
+      return clone(s, (c) => {
+        c.notifs = [];
+        c.activity.unshift(act('info', 'Notification history cleared by operator', 'SYSTEM'));
+      });
     case 'RESET': {
       try { localStorage.removeItem(LS_KEY); } catch { /* noop */ }
       const fresh = seedState(undefined);

@@ -84,18 +84,94 @@ function seedCandles(base: number, atr: number): Candle[] {
 }
 
 function seedSymbols(): SymbolState[] {
-  return SYMDEF.map((d, i) => {
+  return SYMDEF.map((d) => {
     const candles = seedCandles(d.base, d.atr);
     const price = candles[candles.length - 1].c;
-    const regimes: Regime[] = ['TRENDING', 'RANGING', 'EXPANSION', 'HIGH_VOL', 'TRENDING', 'RANGING', 'TRENDING', 'UNCLEAR'];
+    const tmp = { candles, price, atr: d.atr } as unknown as SymbolState;
+    const cls = classifyRegime(tmp);
     return {
       sym: d.sym, name: d.name, cls: d.cls, dp: d.dp, price, prev: price,
       dayOpen: price * (1 + rnd(-0.004, 0.004)), spread: d.spread, atr: d.atr,
-      candles, regime: regimes[i % regimes.length], regimeConf: rnd(58, 92),
-      trend: Math.random() < 0.5 ? 1 : -1, anchor: price,
+      candles, regime: cls.regime, regimeConf: cls.conf,
+      trend: cls.trend, anchor: price,
       liveSym: LIVE_MAP[d.sym] ?? null, liveRef: null, liveRebased: false,
+      rets: [], shockLeft: 0, shockPer: 0,
     };
   });
+}
+
+/* ---------------- market analytics — regimes, correlations ---------------- */
+/* Regime is COMPUTED from candle statistics (efficiency ratio + range expansion),
+   never assigned randomly — every engine downstream reacts to measured structure. */
+export function classifyRegime(z: SymbolState): { regime: Regime; conf: number; trend: 1 | -1 } {
+  const cs = z.candles.slice(-44);
+  if (cs.length < 22) return { regime: z.regime ?? 'UNCLEAR', conf: z.regimeConf ?? 60, trend: z.trend ?? 1 };
+  const ranges = cs.map((c) => c.h - c.l);
+  const recent = ranges.slice(-12).reduce((a, b) => a + b, 0) / 12;
+  const prior = ranges.slice(0, ranges.length - 12);
+  const base = prior.reduce((a, b) => a + b, 0) / Math.max(1, prior.length);
+  const net = cs[cs.length - 1].c - cs[0].c;
+  const path = cs.reduce((a, c, i) => (i === 0 ? 0 : a + Math.abs(c.c - cs[i - 1].c)), 0) || 1;
+  const eff = Math.abs(net) / path;                    // Kaufman efficiency 0..1
+  const expansion = recent / Math.max(1e-9, base);
+  let regime: Regime; let conf: number;
+  if (expansion > 1.7) { regime = 'HIGH_VOL'; conf = clamp(50 + expansion * 16, 55, 96); }
+  else if (expansion > 1.28 && eff >= 0.15) { regime = 'EXPANSION'; conf = clamp(46 + expansion * 22, 55, 92); }
+  else if (eff >= 0.33) { regime = 'TRENDING'; conf = clamp(42 + eff * 105, 58, 95); }
+  else if (eff <= 0.16 && expansion < 1.12) { regime = 'RANGING'; conf = clamp(58 + (0.16 - eff) * 320, 56, 94); }
+  else { regime = 'UNCLEAR'; conf = 58; }
+  return { regime, conf: +conf.toFixed(0), trend: net >= 0 ? 1 : -1 };
+}
+
+function corrOf(a: number[], b: number[]): number {
+  const n = Math.min(a.length, b.length, 60);
+  if (n < 12) return 0;
+  const x = a.slice(-n), y = b.slice(-n);
+  const mx = x.reduce((p, c) => p + c, 0) / n, my = y.reduce((p, c) => p + c, 0) / n;
+  let num = 0, dx = 0, dy = 0;
+  for (let i = 0; i < n; i++) { num += (x[i] - mx) * (y[i] - my); dx += (x[i] - mx) ** 2; dy += (y[i] - my) ** 2; }
+  const den = Math.sqrt(dx * dy);
+  return den === 0 ? 0 : +(num / den).toFixed(2);
+}
+
+export function corrMatrix(s: AppState): number[][] {
+  return s.symbols.map((a) => s.symbols.map((b) => (a.sym === b.sym ? 1 : corrOf(a.rets, b.rets))));
+}
+
+export function concentration(s: AppState): { factor: number; worst: string | null; worstV: number } {
+  const syms = [...new Set(s.open.map((t) => t.sym))];
+  if (syms.length < 2) return { factor: 1, worst: null, worstV: 0 };
+  let sum = 0, cnt = 0, worst = 0, pair = '';
+  for (let i = 0; i < syms.length; i++) for (let j = i + 1; j < syms.length; j++) {
+    const a = s.symbols.find((z) => z.sym === syms[i]);
+    const b = s.symbols.find((z) => z.sym === syms[j]);
+    if (!a || !b) continue;
+    const c = Math.abs(corrOf(a.rets, b.rets));
+    sum += c; cnt++;
+    if (c > worst) { worst = c; pair = `${syms[i]}↔${syms[j]}`; }
+  }
+  const avg = cnt ? sum / cnt : 0;
+  return { factor: +(1 + avg).toFixed(2), worst: pair || null, worstV: worst };
+}
+
+function corrWarn(s: AppState, sym: string, A: ActivityItem[]) {
+  const openSyms = [...new Set(s.open.map((t) => t.sym))].filter((x) => x !== sym);
+  const z = s.symbols.find((x) => x.sym === sym);
+  if (!openSyms.length || !z || z.rets.length < 12) return;
+  let worst = 0, wSym = '';
+  for (const o of openSyms) {
+    const oz = s.symbols.find((x) => x.sym === o);
+    if (!oz) continue;
+    const c = Math.abs(corrOf(z.rets, oz.rets));
+    if (c > worst) { worst = c; wSym = o; }
+  }
+  if (worst >= 0.7) A.push(mkAct('warn', `CONCENTRATION: ${sym} ↔ ${wSym} rolling correlation ${worst.toFixed(2)} — overlapping exposure`, 'RISK'));
+}
+
+function seedCurve(pf: number): number[] {
+  let v = 25000; const out = [v];
+  for (let i = 0; i < 130; i++) { v += rnd(-1, 1) * 85 + (pf - 1) * 42; out.push(+v.toFixed(0)); }
+  return out;
 }
 
 /* ---------------- strategy universe ---------------- */
@@ -104,7 +180,7 @@ function seedStrategies(): Strategy[] {
     id: string, name: string, version: number, status: Strategy['status'], family: string,
     allowedRegimes: Regime[], risk: Strategy['risk'], params: Record<string, number>,
     m: Strategy['m'],
-  ): Strategy => ({ id, name, version, status, family, allowedRegimes, risk, params, m, shadowPnl: rnd(-60, 140), scores: {} });
+  ): Strategy => ({ id, name, version, status, family, allowedRegimes, risk, params, m, shadowPnl: rnd(-60, 140), scores: {}, equityCurve: seedCurve(m.pf) });
 
   return [
     mk('london-breakout', 'London Breakout', 7, 'ACTIVE', 'BREAKOUT', ['EXPANSION', 'TRENDING'], 'MED',
@@ -250,6 +326,7 @@ function trySignal(s: AppState, rw: ScanRow, A: ActivityItem[]): SignalRecord {
   } else {
     sig.verdict = 'EXECUTED';
     s.signals.unshift(sig);
+    corrWarn(s, sym.sym, A);
     s.open.unshift(openTrade(s, sym, st!.id, setup, dir, rw.score));
     A.push(mkAct('ok', `SIGNAL EXECUTED ${sym.sym} ${setup} ${dir} — score ${sig.score}, RR ${sig.rr}`, 'EXECUTION'));
     s.toasts.push(mkToast('ok', `${sym.sym} ${dir} — ${setup} filled (paper)`));
@@ -329,15 +406,16 @@ function seedClosed(): Trade[] {
 }
 
 function seedNews(): NewsItem[] {
-  const mk = (mins: number, cur: string, event: string, impact: NewsItem['impact'], forecast: string, previous: string): NewsItem =>
-    ({ id: nid('nw'), time: Date.now(), cur, event, impact, forecast, previous, actual: null, mins });
+  const mk = (mins: number, cur: string, event: string, impact: NewsItem['impact'], forecast: string, previous: string, syms: string[]): NewsItem =>
+    ({ id: nid('nw'), time: Date.now(), cur, event, impact, forecast, previous, actual: null, mins, syms });
   return [
-    mk(18, 'USD', 'Core CPI m/m', 'HIGH', '0.3%', '0.3%'),
-    mk(64, 'USD', 'FOMC Rate Decision', 'HIGH', '5.50%', '5.50%'),
-    mk(96, 'GBP', 'GDP m/m', 'MED', '0.2%', '0.1%'),
-    mk(142, 'EUR', 'ECB Lagarde Speech', 'MED', '—', '—'),
-    mk(236, 'USD', 'Crude Oil Inventories', 'MED', '-1.2M', '-3.4M'),
-    mk(355, 'JPY', 'BoJ Meeting Minutes', 'LOW', '—', '—'),
+    mk(18, 'USD', 'Core CPI m/m', 'HIGH', '0.3%', '0.3%', ['EURUSD', 'XAUUSD', 'NAS100', 'US30']),
+    mk(64, 'USD', 'FOMC Rate Decision', 'HIGH', '5.50%', '5.50%', ['EURUSD', 'XAUUSD', 'NAS100', 'US30', 'USOIL']),
+    mk(96, 'GBP', 'GDP m/m', 'MED', '0.2%', '0.1%', ['GBPJPY', 'EURUSD']),
+    mk(142, 'EUR', 'ECB Lagarde Speech', 'MED', '—', '—', ['EURUSD', 'GBPJPY']),
+    mk(236, 'USD', 'Crude Oil Inventories', 'MED', '-1.2M', '-3.4M', ['USOIL', 'US30']),
+    mk(300, 'BTC', 'Spot ETF Net Flows', 'MED', '+240M', '+118M', ['BTCUSD', 'ETHUSD']),
+    mk(355, 'JPY', 'BoJ Meeting Minutes', 'LOW', '—', '—', ['GBPJPY']),
   ];
 }
 
@@ -435,6 +513,8 @@ export function seedState(settings?: Partial<Settings>): AppState {
     riskLocked: false, lockReason: null, lockTick: 0,
     consLosses: 0, cooldownLeft: 0, tuneVer: 7,
     toasts: [],
+    notifs: seedActivity().slice(0, 5).map((a, i) => ({ id: nid('ntf'), time: a.time, level: a.level, text: a.text, read: i > 1 })),
+    benchHist: Array.from({ length: 40 }, (_, i) => +(25000 * (1 + Math.sin(i / 9) * 0.004 + rnd(-0.002, 0.002))).toFixed(2)),
     feed: { status: 'SIM', live: {}, lastMsg: 0, reconnects: 0, uptimeStart: Date.now() },
     ui: { view: 'command', termSym: 'XAUUSD' },
   };
@@ -549,16 +629,24 @@ export function step(prev: AppState): AppState {
   /* market — live-fed symbols skip the synthetic walk; real ticks lead */
   for (const z of s.symbols) {
     if (!liveDriven.has(z.sym)) {
-      const volMul = z.regime === 'HIGH_VOL' ? 2.3 : z.regime === 'EXPANSION' ? 1.65 : z.regime === 'UNCLEAR' ? 0.55 : 1;
-      const drift = z.regime === 'TRENDING' ? z.trend * z.atr * 0.1 : z.regime === 'EXPANSION' ? z.trend * z.atr * 0.16 : 0;
-      const revert = z.regime === 'RANGING' ? (z.anchor - z.price) * 0.05 : 0;
-      const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * z.atr * 2.4 : 0;
       z.prev = z.price;
-      z.price = Math.max(z.price + drift + revert + (Math.random() - 0.5) * z.atr * 0.5 * volMul + shock, z.dayOpen * 0.9);
+      /* news impulse (decaying) overrides the walk while active */
+      if (z.shockLeft > 0) {
+        z.price = Math.max(z.price + z.shockPer * (0.55 + 0.45 * (z.shockLeft / 5)), z.dayOpen * 0.88);
+        z.shockLeft -= 1;
+      } else {
+        const volMul = z.regime === 'HIGH_VOL' ? 2.3 : z.regime === 'EXPANSION' ? 1.65 : z.regime === 'UNCLEAR' ? 0.55 : 1;
+        const drift = z.regime === 'TRENDING' ? z.trend * z.atr * 0.1 : z.regime === 'EXPANSION' ? z.trend * z.atr * 0.16 : 0;
+        const revert = z.regime === 'RANGING' ? (z.anchor - z.price) * 0.05 : 0;
+        const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * z.atr * 2.4 : 0;
+        z.price = Math.max(z.price + drift + revert + (Math.random() - 0.5) * z.atr * 0.5 * volMul + shock, z.dayOpen * 0.9);
+      }
       const last = z.candles[z.candles.length - 1];
       last.c = z.price; last.h = Math.max(last.h, z.price); last.l = Math.min(last.l, z.price);
       last.v += rnd(4, 44);
     }
+    z.rets.push(Math.log(z.price / (z.prev || z.price)) || 0);
+    if (z.rets.length > 90) z.rets.shift();
     if (s.t % 12 === 0) {
       const last = z.candles[z.candles.length - 1];
       z.candles.push({ t: last.t + 900_000, o: z.price, h: z.price, l: z.price, c: z.price, v: rnd(40, 160) });
@@ -566,13 +654,17 @@ export function step(prev: AppState): AppState {
       const trs = z.candles.slice(-15);
       z.atr = trs.reduce((a, c, i) => i === 0 ? a : a + (c.h - c.l), 0) / (trs.length - 1);
     }
-    if (Math.random() < 0.005) {
-      const next = pick(['TRENDING', 'TRENDING', 'RANGING', 'RANGING', 'EXPANSION', 'HIGH_VOL', 'UNCLEAR'] as Regime[]);
-      if (next !== z.regime) {
-        z.regime = next; z.regimeConf = rnd(56, 92); z.anchor = z.price;
-        if (Math.random() < 0.5) z.trend = z.trend === 1 ? -1 : 1;
-        A.push(mkAct('info', `Regime change ${z.sym} → ${next} (conf ${Math.round(z.regimeConf)}%)`, 'SCANNER'));
-        memAdd.push(mkMem('REGIME', `${z.sym} → ${next} — ${REGIME_POLICY[next]}`, 80));
+    /* regime is re-classified from measured structure — efficiency ratio + range expansion */
+    if (s.t % 6 === 0) {
+      const cls = classifyRegime(z);
+      if (cls.regime !== z.regime || Math.abs(cls.conf - z.regimeConf) > 14) {
+        const changed = cls.regime !== z.regime;
+        z.regime = cls.regime; z.regimeConf = cls.conf; z.trend = cls.trend;
+        if (changed) z.anchor = z.price;
+        if (changed) {
+          A.push(mkAct('info', `Regime re-classified ${z.sym} → ${cls.regime} (eff-based, conf ${cls.conf}%)`, 'SCANNER'));
+          memAdd.push(mkMem('REGIME', `${z.sym} → ${cls.regime} — ${REGIME_POLICY[cls.regime]}`, 80));
+        }
       }
     }
   }
@@ -587,19 +679,38 @@ export function step(prev: AppState): AppState {
       n.mins -= 0.09;
       if (n.mins <= 0 && !n.actual) {
         const shock = rnd(-1, 1);
-        n.actual = n.forecast === '—' ? '—' : n.forecast;
+        /* actual = forecast ± deviation when numeric — the deviation drives the shock */
+        const fv = parseFloat(n.forecast);
+        n.actual = n.forecast === '—' ? '—' : Number.isFinite(fv) && fv !== 0
+          ? `${(fv * (1 + shock * rnd(0.04, 0.14))).toFixed(Math.abs(fv) < 10 ? 2 : Math.abs(fv) < 100 ? 1 : 0)}${n.forecast.replace(/[-\d.]/g, '')}`
+          : n.forecast;
         n.mins = 0;
         s.newsImpact = n.impact === 'HIGH' ? 100 : n.impact === 'MED' ? 55 : 25;
         s.sentiment = clamp(s.sentiment + shock * (n.impact === 'HIGH' ? 14 : 6), 4, 96);
         s.volIndex = clamp(s.volIndex + (n.impact === 'HIGH' ? 5 : 2), 10, 42);
-        A.push(mkAct(n.impact === 'HIGH' ? 'warn' : 'info', `NEWS RELEASED: ${n.cur} ${n.event} — actual ${n.actual}`, 'SENTINEL'));
-        memAdd.push(mkMem('NEWS', `${n.event} printed ${n.actual} — impact ${s.newsImpact}`, 70));
+        /* per-symbol impulse — affected instruments take a decaying ATR-scaled shock
+           (skipped on live-fed symbols: real tape wins over synthetic shocks) */
+        const mag = (n.impact === 'HIGH' ? 2.6 : n.impact === 'MED' ? 1.3 : 0.55);
+        for (const symName of n.syms) {
+          const zz = s.symbols.find((x) => x.sym === symName);
+          if (!zz || zz.liveSym) continue;
+          const ticks = n.impact === 'HIGH' ? 5 : 3;
+          zz.shockLeft = ticks;
+          zz.shockPer = (Math.sign(shock) * mag * zz.atr) / ticks;
+          const lc = zz.candles[zz.candles.length - 1];
+          lc.h = Math.max(lc.h, zz.price + mag * zz.atr * 0.4);
+          lc.l = Math.min(lc.l, zz.price - mag * zz.atr * 0.4);
+        }
+        A.push(mkAct(n.impact === 'HIGH' ? 'warn' : 'info', `NEWS RELEASED: ${n.cur} ${n.event} — actual ${n.actual} → impulse on ${n.syms.join(' ')}`, 'SENTINEL'));
+        memAdd.push(mkMem('NEWS', `${n.event} printed ${n.actual} — ${n.syms.length} symbols shocked, impact ${s.newsImpact}`, 70));
+        s.toasts.push(mkToast(n.impact === 'HIGH' ? 'warn' : 'info', `${n.event}: ${n.actual} — ${n.syms.slice(0, 2).join(', ')}${n.syms.length > 2 ? '…' : ''} reacting`));
         s.news[i] = { ...pick([
-          { cur: 'USD', event: 'Initial Jobless Claims', impact: 'MED' as const, forecast: '218K', previous: '221K' },
-          { cur: 'USD', event: 'Flash Manufacturing PMI', impact: 'MED' as const, forecast: '49.8', previous: '49.4' },
-          { cur: 'CAD', event: 'Core CPI y/y', impact: 'HIGH' as const, forecast: '2.9%', previous: '3.1%' },
-          { cur: 'EUR', event: 'German IFO Business Climate', impact: 'MED' as const, forecast: '87.2', previous: '86.9' },
-          { cur: 'USD', event: 'Fed Waller Speech', impact: 'HIGH' as const, forecast: '—', previous: '—' },
+          { cur: 'USD', event: 'Initial Jobless Claims', impact: 'MED' as const, forecast: '218K', previous: '221K', syms: ['US30', 'NAS100', 'EURUSD'] },
+          { cur: 'USD', event: 'Flash Manufacturing PMI', impact: 'MED' as const, forecast: '49.8', previous: '49.4', syms: ['US30', 'USOIL'] },
+          { cur: 'CAD', event: 'Core CPI y/y', impact: 'HIGH' as const, forecast: '2.9%', previous: '3.1%', syms: ['USOIL', 'EURUSD', 'XAUUSD'] },
+          { cur: 'EUR', event: 'German IFO Business Climate', impact: 'MED' as const, forecast: '87.2', previous: '86.9', syms: ['EURUSD', 'GBPJPY'] },
+          { cur: 'USD', event: 'Fed Waller Speech', impact: 'HIGH' as const, forecast: '—', previous: '—', syms: ['XAUUSD', 'NAS100', 'US30', 'EURUSD'] },
+          { cur: 'ETH', event: 'Protocol Upgrade Go-Live', impact: 'MED' as const, forecast: '—', previous: '—', syms: ['ETHUSD', 'BTCUSD'] },
         ]), id: nid('nw'), time: Date.now(), actual: null, mins: rnd(50, 420) };
       }
     }
@@ -796,9 +907,26 @@ export function step(prev: AppState): AppState {
     s.toasts.push(mkToast('ok', 'Risk lock released'));
   }
 
-  /* equity mark */
+  /* equity mark + buy&hold benchmark (NAS100, normalized to equity base) */
   s.equityHist.push(+equityMark(s).toFixed(2));
   if (s.equityHist.length > 280) s.equityHist.shift();
+  const nas = s.symbols.find((z) => z.sym === 'NAS100');
+  if (nas) {
+    s.benchHist.push(+((nas.price / nas.dayOpen) * s.equityBase).toFixed(2));
+    if (s.benchHist.length > 280) s.benchHist.shift();
+  }
+
+  /* strategy equity curves drift with live shadow/paper performance */
+  if (s.t % 10 === 0) {
+    const recent = s.closed.slice(0, 6).reduce((a, t) => a + (t.pnl ?? 0), 0);
+    for (const st of s.strategies) {
+      if (st.status === 'RETIRED') continue;
+      const live = st.status === 'ACTIVE' ? recent * 0.28 : st.shadowPnl * 0.045;
+      const last = st.equityCurve[st.equityCurve.length - 1];
+      st.equityCurve.push(+(last + rnd(-48, 55) + (st.m.pf - 1) * 16 + live).toFixed(0));
+      if (st.equityCurve.length > 160) st.equityCurve.shift();
+    }
+  }
   s.activity = [...A.reverse(), ...s.activity].slice(0, 70);
   return s;
 }
@@ -890,8 +1018,10 @@ export function manualOrder(s: AppState, sym: string, dir: Dir) {
   if (s.open.length >= s.settings.maxOpen) { s.toasts.push(mkToast('warn', 'Order blocked — max open positions reached')); return; }
   const tr = openTrade(s, z, 'manual-discretionary', 'MANUAL', dir, 0, true);
   tr.strategyFullId = 'manual@discretionary';
+  const A: ActivityItem[] = [];
+  corrWarn(s, sym, A);
   s.open.unshift(tr);
-  s.activity.unshift(mkAct('warn', `MANUAL ORDER ${sym} ${dir} — discretionary, outside strategy universe`, 'EXECUTION'));
+  s.activity.unshift(...A, mkAct('warn', `MANUAL ORDER ${sym} ${dir} — discretionary, outside strategy universe`, 'EXECUTION'));
   s.toasts.push(mkToast('ok', `Manual ${dir} ${sym} filled (paper)`));
 }
 

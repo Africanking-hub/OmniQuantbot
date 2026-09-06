@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StoreProvider, useApp } from './store';
-import { exportCsv, sessionOf, clockUTC, sgnMoney } from './engine/sim';
+import { ago, exportCsv, sessionOf, clockUTC, sgnMoney } from './engine/sim';
 import { Badge, Btn, Dot, FlashNum, I, Modal } from './components/ui';
 import { Boot } from './components/Boot';
 import Command from './views/Command';
@@ -77,7 +77,7 @@ function ToastItem({ id, text, tone, onDone, level }: { id: string; text: string
   );
 }
 
-function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
+function Palette({ open, onClose, onNotifs }: { open: boolean; onClose: () => void; onNotifs: () => void }) {
   const { s, d } = useApp();
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
@@ -92,6 +92,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
       { label: s.riskLocked ? 'Release risk lock' : 'Engage manual risk lock', hint: 'action', icon: s.riskLocked ? 'unlock' : 'lock', run: () => d({ type: 'SET_LOCK', on: !s.riskLocked }) },
       { label: 'Re-sync market feed now', hint: 'action', icon: 'refresh', run: () => d({ type: 'FEED_RECONNECT' }) },
       { label: 'Export trades CSV', hint: 'action', icon: 'download', run: () => { const b = new Blob([exportCsv(s)], { type: 'text/csv' }); const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = 'jarvis-omega-trades.csv'; a.click(); URL.revokeObjectURL(u); } },
+      { label: 'Open notifications', hint: 'action', icon: 'bell', run: () => onNotifs() },
       { label: `Switch to ${s.settings.mode === 'PAPER' ? 'LIVE' : 'PAPER'} mode`, hint: 'action', icon: 'gear', run: () => d({ type: 'NAV', view: 'settings' }) },
     ];
     return [...nav, ...acts].filter((x) => x.label.toLowerCase().includes(q.toLowerCase()));
@@ -137,13 +138,65 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
+function NotifDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { s, d } = useApp();
+  const toneDot: Record<string, string> = { info: 'info', ok: 'up', warn: 'warn', crit: 'down' };
+  return (
+    <>
+      <div className={`fixed inset-0 z-[80] bg-[#02040a]/60 transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`} onClick={onClose} />
+      <aside className={`fixed top-0 right-0 bottom-0 z-[85] w-[370px] max-w-[92vw] border-l border-line bg-bg1/97 backdrop-blur-md flex flex-col transition-transform duration-300 ease-out ${open ? 'translate-x-0' : 'translate-x-full'}`}
+        style={{ boxShadow: open ? '-24px 0 60px rgba(0,0,0,.55)' : 'none' }}>
+        <header className="flex items-center justify-between px-4 py-3.5 border-b border-line/70">
+          <div className="flex items-center gap-2">
+            <I n="bell" s={14} c="text-acc" />
+            <span className="font-disp font-bold text-[12px] tracking-[0.16em] text-ink">NOTIFICATIONS</span>
+            <span className="num text-[9px] text-faint">{s.notifs.length} stored</span>
+          </div>
+          <button onClick={onClose} className="text-faint hover:text-down transition-colors"><I n="x" s={14} /></button>
+        </header>
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line/60">
+          <Btn sm onClick={() => d({ type: 'NOTIFS_READ' })}><I n="check" s={10} /> Mark all read</Btn>
+          <Btn sm tone="danger" onClick={() => d({ type: 'NOTIFS_CLEAR' })}><I n="x" s={10} /> Clear history</Btn>
+          <span className="ml-auto num text-[9px] text-faint">esc closes</span>
+        </div>
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+          {s.notifs.map((n) => (
+            <div key={n.id} className={`border rounded-[4px] px-3 py-2.5 flex gap-2.5 transition-colors ${n.read ? 'border-line/50 bg-panel2/20 opacity-60' : 'border-line bg-panel2/50'}`}>
+              <span className="mt-[4px]"><Dot tone={toneDot[n.level] ?? 'info'} pulse={!n.read} /></span>
+              <div className="flex-1 min-w-0">
+                <p className="text-[11px] text-dim leading-snug">{n.text}</p>
+                <div className="label !text-[7.5px] mt-1">{n.level} · {ago(n.time)} ago · {new Date(n.time).toISOString().slice(11, 19)} UTC</div>
+              </div>
+            </div>
+          ))}
+          {s.notifs.length === 0 && (
+            <div className="text-center py-12">
+              <I n="bell" s={24} c="text-faint mx-auto" />
+              <p className="text-[11px] text-faint mt-2">No notifications — every engine event, alert and self-write lands here.</p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
 function Shell() {
   const { s, d } = useApp();
   const [pal, setPal] = useState(false);
   const [liveModal, setLiveModal] = useState(false);
   const [typed, setTyped] = useState('');
   const [booting, setBooting] = useState(true);
+  const [notifsOpen, setNotifsOpen] = useState(false);
+  const unread = s.notifs.filter((n) => !n.read).length;
   const view = s.ui.view;
+
+  useEffect(() => {
+    if (!notifsOpen) return;
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setNotifsOpen(false); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [notifsOpen]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -221,6 +274,15 @@ function Shell() {
                 <span className="font-disp text-[9px] font-bold tracking-[0.14em] text-down">RISK LOCK</span>
               </button>
             )}
+            <button onClick={() => { setNotifsOpen(true); d({ type: 'NOTIFS_READ' }); }}
+              title="Notifications" className="relative flex items-center border border-line rounded-[4px] px-2 py-[7px] text-faint hover:text-dim hover:border-line2 transition-colors">
+              <I n="bell" s={14} />
+              {unread > 0 && (
+                <span className="absolute -top-[6px] -right-[6px] min-w-[16px] h-[16px] px-1 rounded-full bg-down text-white num text-[8.5px] font-semibold flex items-center justify-center" style={{ boxShadow: '0 0 8px rgba(244,88,107,.6)' }}>
+                  {unread > 9 ? '9+' : unread}
+                </span>
+              )}
+            </button>
             <button onClick={() => d({ type: 'FEED_RECONNECT' })} title="Market data link — click to force re-sync"
               className={`flex items-center gap-2 border rounded-[4px] px-2.5 py-1 transition-colors border-line hover:border-line2`}>
               <Dot tone={feedTone} pulse />
@@ -271,8 +333,9 @@ function Shell() {
         </footer>
       </div>
 
-      <Palette open={pal} onClose={() => setPal(false)} />
+      <Palette open={pal} onClose={() => setPal(false)} onNotifs={() => setNotifsOpen(true)} />
       <Toasts />
+      <NotifDrawer open={notifsOpen} onClose={() => setNotifsOpen(false)} />
       {booting && <Boot onDone={() => setBooting(false)} />}
 
       <Modal open={liveModal} onClose={() => setLiveModal(false)} title="Arm Live Mode" icon="alert" w={440}>

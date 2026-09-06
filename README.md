@@ -9,7 +9,7 @@ continuously feed each other; the system improves only through the gated loop:
 
 | Engine | Job |
 |---|---|
-| Market Data | FX · crypto · indices · commodities — **live Binance WS for BTC/ETH**, sim fallback with auto-reconnect |
+| Market Data | FX · crypto · indices · commodities — **live Binance WS for BTC/ETH**, sim fallback with auto-reconnect, L2 depth ladder |
 | Market Scanner | 24/7 setups: breakouts, sweeps, armed→triggered lifecycle |
 | Price Action Intel | BOS / CHoCH, S/R, liquidity, order blocks, FVG (data-derived chart overlays) |
 | News & Sentiment | Economic calendar, fear/greed, impact score → sizing & blackouts |
@@ -23,6 +23,8 @@ continuously feed each other; the system improves only through the gated loop:
 | Execution | Partials at TP1, stop-to-BE, trail at TP2, flatten at TP3 |
 | Memory | Working (decaying) + Procedural (rules) + Historical trade DB (`strategy_full_id`, `rotation_event_id`, tags) |
 | Learning | Insights → ProceduralRules; **autonomous mode** self-writes rules, auto-executes qualifying rotations, self-tunes safe gates within hard bounds — every write versioned and audited |
+
+Market structure is **measured, not guessed**: regimes are re-classified from candle statistics (Kaufman efficiency ratio + range expansion), news releases apply decaying ATR-scaled impulses to the specific symbols they affect, and a rolling 60-tick **correlation matrix** feeds concentration warnings into the risk engine. Strategy equity curves drift with live shadow/paper performance and are benchmarked against NAS100 buy&hold (α chip). All engine events persist in a **notification center** drawer.
 
 ## Regime policy
 

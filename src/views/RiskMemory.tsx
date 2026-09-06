@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../store';
-import { ago, exportCsv, money, num, sgnMoney } from '../engine/sim';
+import { ago, concentration, corrMatrix, exportCsv, money, num, sgnMoney } from '../engine/sim';
 import { Badge, Bar, Btn, Dot, I, KV, PHead, Panel, Reveal, Tabs, Td, Th, Arc } from '../components/ui';
-import { Spark } from '../components/charts';
+import { HeatGrid, Spark } from '../components/charts';
 
 /* ================= RISK ================= */
 export function RiskView() {
@@ -134,6 +134,60 @@ export function RiskView() {
             </div>
           </Panel>
         </div>
+      </Reveal>
+
+      {/* correlation & concentration */}
+      <Reveal className="col-span-12" d={150}>
+        <Panel hud>
+          <PHead icon="layers" title="Correlation Matrix — Rolling 60-Tick Log Returns" right={<Badge tone="acc">pearson · recomputed live</Badge>} />
+          <div className="p-4 grid lg:grid-cols-5 gap-6">
+            <div className="lg:col-span-3 overflow-x-auto">
+              <HeatGrid grid={corrMatrix(s)} xLabels={s.symbols.map((z) => z.sym.slice(0, 4))} yLabels={s.symbols.map((z) => z.sym.slice(0, 4))} />
+              <p className="text-[9.5px] text-faint mt-2.5">Correlated positions double-count the same risk. The matrix recomputes every tick from per-symbol return streams.</p>
+            </div>
+            <div className="lg:col-span-2 space-y-2.5">
+              {(() => {
+                const conc = concentration(s);
+                const rawExp = s.open.reduce((a, t) => a + t.risk, 0);
+                const effExp = rawExp * conc.factor;
+                return (
+                  <>
+                    <div className="border border-line/70 rounded-[4px] px-3.5 py-3 bg-panel2/30">
+                      <div className="flex justify-between items-baseline">
+                        <span className="label !text-[9px]">Overlap factor (open book)</span>
+                        <span className={`num text-[17px] font-semibold ${conc.factor > 1.5 ? 'text-down' : conc.factor > 1.2 ? 'text-warn' : 'text-up'}`}>×{conc.factor.toFixed(2)}</span>
+                      </div>
+                      <Bar v={Math.min(2, conc.factor)} max={2} tone={conc.factor > 1.5 ? 'down' : conc.factor > 1.2 ? 'warn' : 'up'} h={5} className="mt-2" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="border border-line/70 rounded-[4px] px-3 py-2.5">
+                        <div className="label !text-[8.5px]">Raw exposure</div>
+                        <div className="num text-[14px] text-ink">{money(rawExp, 0)}</div>
+                      </div>
+                      <div className="border border-line/70 rounded-[4px] px-3 py-2.5">
+                        <div className="label !text-[8.5px]">Effective exposure</div>
+                        <div className="num text-[14px] text-acc">{money(effExp, 0)}</div>
+                      </div>
+                    </div>
+                    <div className="border border-line/70 rounded-[4px] px-3.5 py-2.5">
+                      <div className="label !text-[8.5px] mb-1">Highest pair correlation</div>
+                      {conc.worst ? (
+                        <div className="flex items-center justify-between">
+                          <span className="num text-[12px] text-ink">{conc.worst}</span>
+                          <Badge tone={conc.worstV >= 0.7 ? 'down' : 'warn'}>{conc.worstV >= 0 ? '+' : ''}{conc.worstV.toFixed(2)}</Badge>
+                        </div>
+                      ) : <span className="num text-[11px] text-faint">fewer than 2 positions open</span>}
+                    </div>
+                    <p className="text-[9.5px] text-faint leading-relaxed flex gap-2">
+                      <I n="info" s={11} c="shrink-0 mt-0.5 text-info" />
+                      Opening a trade on a symbol with |corr| ≥ 0.70 to the open book logs a CONCENTRATION warning in the RISK audit trail.
+                    </p>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </Panel>
       </Reveal>
     </div>
   );

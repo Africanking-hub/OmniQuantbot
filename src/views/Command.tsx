@@ -71,7 +71,21 @@ export default function Command() {
             </div>
           </div>
           <div className="px-2 pt-1">
-            <Equity points={s.equityHist} base={s.equityBase} h={130} />
+            <div className="relative">
+              <Equity points={s.equityHist} base={s.equityBase} h={130} compare={s.benchHist} />
+              {(() => {
+                const eL = s.equityHist[s.equityHist.length - 1];
+                const bL = s.benchHist.length ? s.benchHist[s.benchHist.length - 1] * (s.equityHist[0] / s.benchHist[0]) : eL;
+                const alpha = ((eL - bL) / bL) * 100;
+                return (
+                  <div className="absolute top-1 right-2 flex items-center gap-2.5">
+                    <span className="flex items-center gap-1 text-[8.5px] num text-faint"><span className="inline-block w-3 h-[2px] bg-up" />engine</span>
+                    <span className="flex items-center gap-1 text-[8.5px] num text-faint"><span className="inline-block w-3 border-t border-dashed border-[#8ea3c4]" />buy&hold NAS100</span>
+                    <span className={`text-[9px] num px-1.5 py-0.5 rounded-[3px] border ${alpha >= 0 ? 'text-up border-up/40 bg-up/8' : 'text-down border-down/40 bg-down/8'}`}>α {alpha >= 0 ? '+' : ''}{alpha.toFixed(2)}%</span>
+                  </div>
+                );
+              })()}
+            </div>
           </div>
           <div className="px-4 pb-3 grid grid-cols-2 md:grid-cols-4 gap-3">
             <div>

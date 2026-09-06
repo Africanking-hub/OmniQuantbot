@@ -39,6 +39,7 @@ const P: Record<string, ReactNode> = {
   info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5" /><circle cx="12" cy="8" r="0.4" fill="currentColor" /></>,
   gate: <><path d="M4 20V9l8-5 8 5v11" /><path d="M9 20v-6h6v6" /><path d="M2.5 20h19" /></>,
   version: <><circle cx="7" cy="7" r="2.5" /><circle cx="17" cy="17" r="2.5" /><path d="M8.8 8.8l6.4 6.4M17 14.5V7a2 2 0 0 0-2-2H9.5" /></>,
+  bell: <><path d="M6 9.5a6 6 0 0 1 12 0c0 5 1.8 6 1.8 6H4.2S6 14.5 6 9.5" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
 };
 
 export function I({ n, s = 15, c = '' }: { n: string; s?: number; c?: string }) {

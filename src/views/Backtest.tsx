@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
-import { hm, money, num } from '../engine/sim';
+import { hm, money, num, sgnMoney } from '../engine/sim';
 import { Badge, Bar, Btn, I, KV, PHead, Panel, Reveal, Td, Th } from '../components/ui';
-import { Equity, HeatGrid, Histo, MonthStrip } from '../components/charts';
+import { Equity, HeatGrid, Histo, MonthStrip, Spark } from '../components/charts';
 
 interface Report {
   id: string; stratId: string; time: number;
@@ -66,6 +66,21 @@ export default function Backtest() {
                   {selectable.map((x) => <option key={x.id} value={x.id}>{x.name} @v{x.version} ({x.status})</option>)}
                 </select>
               </div>
+              {st && (
+                <div className="border border-line/70 rounded-[4px] p-2.5 bg-panel2/30">
+                  <div className="flex justify-between items-baseline mb-1">
+                    <span className="label !text-[8.5px]">live shadow / paper equity</span>
+                    <span className="num text-[9px] text-faint">{st.id}@v{st.version} · {st.status}</span>
+                  </div>
+                  <Spark points={st.equityCurve.slice(-90)} w={212} h={46} tone="auto" />
+                  <div className="flex justify-between mt-1 num text-[9px]">
+                    <span className="text-faint">drifts with live performance</span>
+                    <span className={st.equityCurve[st.equityCurve.length - 1] >= 25000 ? 'text-up' : 'text-down'}>
+                      {sgnMoney(st.equityCurve[st.equityCurve.length - 1] - 25000)} vs start
+                    </span>
+                  </div>
+                </div>
+              )}
               <div className="space-y-1.5">
                 {([['wf', 'Walk-forward (6 splits)'], ['oos', 'Out-of-sample holdout'], ['mc', 'Monte Carlo ×2000'], ['sens', 'Sensitivity grid (SL×TP)']] as const).map(([k, l]) => (
                   <label key={k} className="flex items-center gap-2.5 cursor-pointer group">
