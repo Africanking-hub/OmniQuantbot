@@ -22,7 +22,7 @@ continuously feed each other; the system improves only through the gated loop:
 | Risk Engine | risk%, daily-loss lock, max open, min RR, no revenge, no chase — a veto nothing overrides |
 | Execution | Partials at TP1, stop-to-BE, trail at TP2, flatten at TP3 |
 | Memory | Working (decaying) + Procedural (rules) + Historical trade DB (`strategy_full_id`, `rotation_event_id`, tags) |
-| Learning | Insights → ProceduralRules; **autonomous mode** self-writes rules, auto-executes qualifying rotations, self-tunes safe gates within hard bounds — every write versioned and audited |
+| Learning | Insights → ProceduralRules. **Autonomous mode (hardened):** rules self-write; rotations must pass a **12-gate protocol** (6-tick review, margin, sample ≥ 150, +expectancy, PF ≥ 1.5, DD ≤ 20%, OOS ≤ 15%, no cross-regime degradation, backtest+paper validation, risk params unchanged, policy clear, immutable audit) plus a live rollback watch; **only minScore** re-tunes (70–85 floor, ≥30-trade sample, WR ≥ 75% across rolling windows, ≈24h cooldown, auto-rollback). Risk %, sizing & destructive actions are manual-only. |
 
 Market structure is **measured, not guessed**: regimes are re-classified from candle statistics (Kaufman efficiency ratio + range expansion), news releases apply decaying ATR-scaled impulses to the specific symbols they affect, and a rolling 60-tick **correlation matrix** feeds concentration warnings into the risk engine. Strategy equity curves drift with live shadow/paper performance and are benchmarked against NAS100 buy&hold (α chip). All engine events persist in a **notification center** drawer.
 

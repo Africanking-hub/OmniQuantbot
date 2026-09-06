@@ -219,7 +219,7 @@ export function SettingsView() {
             <div className={`border rounded-[4px] px-3 py-2.5 flex items-center justify-between ${set.autoUpgrade ? 'border-up/40 bg-up/5' : 'border-line/70 bg-panel2/30'}`}>
               <div>
                 <div className={`text-[11px] ${set.autoUpgrade ? 'text-up' : 'text-dim'}`}>Autonomous self-upgrade</div>
-                <div className="text-[9px] text-faint">rules instant · qualifying rotations auto-execute · safe gates self-tune (65–85 / 0.40–1.25%)</div>
+                <div className="text-[9px] text-faint">rules self-write · rotations pass 12 gates + review + rollback · minScore 70–85 (sample≥30, WR≥75% windows, 24h cd) — risk/sizing manual</div>
               </div>
               <Toggle on={set.autoUpgrade} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoUpgrade: v } })} />
             </div>

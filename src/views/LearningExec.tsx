@@ -48,7 +48,7 @@ export function LearningView() {
             <p className="text-[11px] text-dim leading-relaxed">
               <span className={`font-disp font-bold tracking-wider ${s.settings.autoUpgrade ? 'text-up' : 'text-warn'}`}>{s.settings.autoUpgrade ? 'AUTONOMOUS —' : 'GUARDRAIL —'}</span>
               {s.settings.autoUpgrade ? (
-                <> the engine <span className="text-up">self-upgrades</span>: rules write themselves, qualifying rotations auto-execute, and safe gates re-tune within hard bounds. Every write is versioned with an <span className="text-ink">immutable audit trail</span>; the daily-loss lock and min-RR veto stay absolute and are never auto-tuned.</>
+                <> the engine <span className="text-up">self-upgrades within hard bounds</span>: rules write themselves, rotations pass all 12 gates + a review window + rollback watch, and only the minScore entry gate re-tunes (70–85 floor, ≥30-trade sample, WR≥75% across windows, 24h cooldown, automatic rollback). <span className="text-down">Risk %, position sizing and destructive actions stay manual.</span> Every write is versioned with an <span className="text-ink">immutable audit trail</span>.</>
               ) : (
                 <> a short loss streak will <span className="text-ink">never</span> auto-rewrite strategy logic.
                 Procedural rules {s.settings.autoApproveLearning
@@ -147,45 +147,65 @@ export function LearningView() {
                   <span className="num text-[15px] font-semibold text-up">v{s.tuneVer}</span>
                 </div>
                 <div className="flex items-center justify-between mt-1">
-                  <span className="label !text-[8.5px]">self-writes (session)</span>
-                  <span className="num text-[11px] text-dim">{s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).length}</span>
+                  <span className="label !text-[8.5px]">self-writes / rollbacks (session)</span>
+                  <span className="num text-[11px] text-dim">{s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN') || a.text.includes('ROLLBACK')).length}</span>
                 </div>
               </div>
               <div>
-                <div className="label !text-[8.5px] mb-1.5">what it may change (bounded)</div>
+                <div className="label !text-[8.5px] mb-1.5">what it may change (bounded + reversible)</div>
                 <div className="space-y-1">
                   {[
-                    ['Procedural rules', 'self-write instantly', 'up'],
-                    ['Qualifying rotations', 'margin · OOS · paper · cooldown', 'up'],
-                    ['min score gate', '65 – 85 band', 'acc'],
-                    ['risk per trade', '0.40% – 1.25% band', 'acc'],
+                    ['Procedural rules', 'self-write · audit trail', 'text-up'],
+                    ['Qualifying rotations', '12 gates + review + rollback watch', 'text-up'],
+                    ['minScore entry gate', '70–85 floor · 24h cd · rollback', 'text-acc'],
                   ].map(([t, d2, tone]) => (
                     <div key={t as string} className="flex items-center justify-between text-[10px] border-b border-line/40 pb-1">
-                      <span className="text-dim">{t}</span><span className={`num text-[9px] text-${tone}`}>{d2}</span>
+                      <span className="text-dim">{t}</span><span className={`num text-[9px] ${tone}`}>{d2}</span>
                     </div>
                   ))}
                 </div>
               </div>
               <div>
-                <div className="label !text-[8.5px] mb-1.5">what stays locked</div>
+                <div className="label !text-[8.5px] mb-1.5">score-gate tuning guards</div>
                 <div className="flex flex-wrap gap-1">
-                  {['daily-loss limit', 'min RR', 'max open', 'news blackout', 'cooldown'].map((x) => (
+                  {['sample ≥ 30', 'WR ≥ 75% all windows', 'expR + PF + DD', '24h cooldown', 'auto-rollback', 'floor 70'].map((x) => (
+                    <span key={x} className="num text-[8.5px] px-1.5 py-0.5 rounded-[3px] border border-acc/40 text-acc/90 bg-acc/5">{x}</span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="label !text-[8.5px] mb-1.5">manual only — never automated</div>
+                <div className="flex flex-wrap gap-1">
+                  {['risk %', 'position sizing', 'daily-loss limit', 'min RR', 'max open', 'news blackout', 'emergency / destructive'].map((x) => (
                     <span key={x} className="num text-[8.5px] px-1.5 py-0.5 rounded-[3px] border border-down/40 text-down/90 bg-down/5">{x}</span>
                   ))}
                 </div>
               </div>
               <div>
-                <div className="label !text-[8.5px] mb-1.5">recent self-writes</div>
-                <div className="space-y-1.5 max-h-[130px] overflow-y-auto">
-                  {s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).slice(0, 5).map((a) => (
+                <div className="label !text-[8.5px] mb-1.5">tune ledger — versioned, reversible</div>
+                <div className="space-y-1.5 max-h-[150px] overflow-y-auto">
+                  {s.tuneLog.map((t) => (
+                    <div key={t.id} className={`border rounded-[4px] px-2.5 py-2 ${t.status === 'ROLLED_BACK' ? 'border-down/40 bg-down/5' : t.status === 'LIVE' ? 'border-warn/40 bg-warn/5' : 'border-line/60 bg-panel2/30'}`}>
+                      <div className="flex items-center gap-2">
+                        <span className="num text-[10px] text-ink font-semibold">minScore {t.from}→{t.to}</span>
+                        <Badge tone={t.status === 'ROLLED_BACK' ? 'down' : t.status === 'LIVE' ? 'warn' : 'up'}>{t.status.replace('_', ' ')}</Badge>
+                        <span className="num text-[8px] text-faint ml-auto">{ago(t.time)} ago</span>
+                      </div>
+                      <div className="num text-[8.5px] text-faint mt-0.5 leading-snug">{t.reason}</div>
+                    </div>
+                  ))}
+                  {s.tuneLog.length === 0 && <p className="text-[9.5px] text-faint">No tuning events — the engine waits for ≥30 trades of evidence.</p>}
+                </div>
+              </div>
+              <div>
+                <div className="label !text-[8.5px] mb-1.5">recent self-writes & rollbacks</div>
+                <div className="space-y-1.5 max-h-[120px] overflow-y-auto">
+                  {s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN') || a.text.includes('ROLLBACK')).slice(0, 5).map((a) => (
                     <div key={a.id} className="text-[9.5px] text-faint leading-snug flex gap-1.5">
-                      <span className="text-up shrink-0 mt-[2px]"><Dot tone="up" /></span>
+                      <span className="shrink-0 mt-[2px]"><Dot tone={a.level === 'crit' ? 'down' : 'up'} /></span>
                       <span><span className="text-dim">{a.text.slice(0, 84)}…</span><span className="num block text-[8px]">{ago(a.time)} ago</span></span>
                     </div>
                   ))}
-                  {s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).length === 0 && (
-                    <p className="text-[9.5px] text-faint">No self-writes yet this session — engine tunes on performance evidence.</p>
-                  )}
                 </div>
               </div>
             </div>

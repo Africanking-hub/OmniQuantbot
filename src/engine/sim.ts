@@ -177,34 +177,37 @@ function seedCurve(pf: number): number[] {
 /* ---------------- strategy universe ---------------- */
 function seedStrategies(): Strategy[] {
   const mk = (
-    id: string, name: string, version: number, status: Strategy['status'], family: string,
+    id: string, name: string, role: string, version: number, status: Strategy['status'], family: string,
     allowedRegimes: Regime[], risk: Strategy['risk'], params: Record<string, number>,
     m: Strategy['m'],
-  ): Strategy => ({ id, name, version, status, family, allowedRegimes, risk, params, m, shadowPnl: rnd(-60, 140), scores: {}, equityCurve: seedCurve(m.pf) });
+  ): Strategy => ({ id, name, role, version, status, family, allowedRegimes, risk, params, m, shadowPnl: rnd(-60, 140), scores: {}, equityCurve: seedCurve(m.pf) });
 
   return [
-    mk('london-breakout', 'London Breakout', 7, 'ACTIVE', 'BREAKOUT', ['EXPANSION', 'TRENDING'], 'MED',
+    mk('london-breakout', 'London Breakout', 'Session breakout', 7, 'ACTIVE', 'BREAKOUT', ['EXPANSION', 'TRENDING'], 'MED',
       { box_minutes: 60, buffer_pips: 2.5, max_spread: 1.4, session: 1 },
       { pf: 1.92, expR: 0.58, sharpe: 1.74, wr: 47, maxDD: 11.8, trades: 342, oosDeg: 8, wfStab: 0.81, paperTrades: 64 }),
-    mk('fvg-continuation', 'FVG Continuation', 5, 'ACTIVE', 'TREND', ['TRENDING'], 'MED',
+    mk('fvg-continuation', 'FVG Continuation', 'Trend continuation', 5, 'ACTIVE', 'TREND', ['TRENDING'], 'MED',
       { fvg_min_atr: 0.6, entry_zone: 0.5, max_age_bars: 12 },
       { pf: 2.14, expR: 0.71, sharpe: 1.92, wr: 52, maxDD: 9.4, trades: 289, oosDeg: 6, wfStab: 0.86, paperTrades: 51 }),
-    mk('ob-sweep-reversal', 'OB Sweep Reversal', 9, 'ACTIVE', 'REVERSION', ['RANGING', 'HIGH_VOL'], 'MED',
+    mk('adx-rsi-pullback', 'ADX+RSI Pullback', 'Trend pullback', 2, 'PAPER', 'TREND', ['TRENDING'], 'MED',
+      { adx_min: 25, rsi_reclaim: 50, ema_fast: 20, ema_slow: 50, swing_sl: 1, vol_confirm: 1 },
+      { pf: 1.78, expR: 0.52, sharpe: 1.61, wr: 58, maxDD: 9.6, trades: 268, oosDeg: 7, wfStab: 0.84, paperTrades: 41 }),
+    mk('ob-sweep-reversal', 'OB Sweep Reversal', 'Reversal', 9, 'ACTIVE', 'REVERSION', ['RANGING', 'HIGH_VOL'], 'MED',
       { lookback: 40, sweep_atr: 0.35, confirm: 1 },
       { pf: 1.71, expR: 0.44, sharpe: 1.41, wr: 55, maxDD: 13.2, trades: 401, oosDeg: 11, wfStab: 0.74, paperTrades: 72 }),
-    mk('vwap-fade', 'VWAP Fade', 4, 'STANDBY', 'REVERSION', ['RANGING'], 'LOW',
+    mk('vwap-fade', 'VWAP Fade', 'Mean reversion', 4, 'STANDBY', 'REVERSION', ['RANGING'], 'LOW',
       { band_pct: 1.8, max_ext: 2.6, time_stop: 90 },
       { pf: 1.84, expR: 0.52, sharpe: 1.66, wr: 58, maxDD: 8.9, trades: 356, oosDeg: 9, wfStab: 0.79, paperTrades: 58 }),
-    mk('liq-sweep-choch', 'Liquidity Sweep + CHoCH', 6, 'STANDBY', 'REVERSAL', ['HIGH_VOL', 'RANGING'], 'AGGRO',
+    mk('liq-sweep-choch', 'Liquidity Sweep + CHoCH', 'Reversal', 6, 'STANDBY', 'REVERSAL', ['HIGH_VOL', 'RANGING'], 'AGGRO',
       { sweep_depth: 1.2, choch_tf: 15, rr_lock: 2.4 },
       { pf: 2.31, expR: 0.83, sharpe: 1.88, wr: 44, maxDD: 16.4, trades: 218, oosDeg: 13, wfStab: 0.72, paperTrades: 46 }),
-    mk('momentum-impulse', 'Momentum Impulse', 3, 'PAPER', 'TREND', ['EXPANSION', 'TRENDING'], 'AGGRO',
+    mk('momentum-impulse', 'Momentum Impulse', 'Aggressive momentum', 3, 'PAPER', 'TREND', ['EXPANSION', 'TRENDING'], 'AGGRO',
       { impulse_atr: 1.8, trail_atr: 1.1, max_hold: 240 },
       { pf: 1.62, expR: 0.39, sharpe: 1.28, wr: 41, maxDD: 14.7, trades: 176, oosDeg: 17, wfStab: 0.66, paperTrades: 41 }),
-    mk('news-straddle', 'News Straddle', 1, 'CANDIDATE', 'EVENT', ['EXPANSION', 'HIGH_VOL'], 'AGGRO',
+    mk('news-straddle', 'News Straddle', 'Event volatility', 1, 'CANDIDATE', 'EVENT', ['EXPANSION', 'HIGH_VOL'], 'AGGRO',
       { window_min: 10, straddle_atr: 2.0, cancel_sec: 180 },
       { pf: 1.38, expR: 0.21, sharpe: 0.94, wr: 38, maxDD: 21.3, trades: 84, oosDeg: 24, wfStab: 0.51, paperTrades: 12 }),
-    mk('ema-cross-legacy', 'EMA Cross Legacy', 12, 'RETIRED', 'TREND', ['TRENDING'], 'LOW',
+    mk('ema-cross-legacy', 'EMA Cross Legacy', 'Legacy trend', 12, 'RETIRED', 'TREND', ['TRENDING'], 'LOW',
       { fast: 9, slow: 21, filter: 0 },
       { pf: 1.12, expR: 0.05, sharpe: 0.42, wr: 36, maxDD: 26.8, trades: 512, oosDeg: 31, wfStab: 0.38, paperTrades: 0 }),
   ];
@@ -240,6 +243,34 @@ export function rankAll(strategies: Strategy[], jitter = 0): { tops: RankSnapsho
   return { tops };
 }
 
+const riskRank = (r: Strategy['risk']) => (r === 'LOW' ? 0 : r === 'MED' ? 1 : 2);
+const minRegimeScore = (st: Strategy) => Math.min(...st.allowedRegimes.map((r) => st.scores[r] ?? 0));
+
+/* rotation gate protocol — every gate must pass before JARVIS may auto-rotate */
+export function rotationGates(s: AppState): { label: string; pass: boolean; detail: string }[] {
+  const rot = s.rotations.find((r) => r.status === 'PROPOSED') ?? s.rotations[0];
+  if (!rot) return [];
+  const inc = s.strategies.find((x) => x.id === rot.fromId);
+  const chal = s.strategies.find((x) => x.id === rot.toId);
+  if (!inc || !chal) return [];
+  const latestExec = s.rotations.find((r) => r.status === 'EXECUTED');
+  const coolOk = !latestExec || rot.tick - latestExec.tick > 300;
+  return [
+    { label: '6-tick review completed', pass: s.t - rot.tick >= 6, detail: s.t - rot.tick >= 6 ? 'review window elapsed' : `${6 - (s.t - rot.tick)} ticks remaining` },
+    { label: 'Score ≥ incumbent + margin', pass: rot.margin >= 0.06, detail: `Δ ${rot.margin.toFixed(3)} (min 0.060)` },
+    { label: 'Minimum sample reached', pass: chal.m.trades >= 150, detail: `${chal.m.trades} trades (min 150)` },
+    { label: 'Positive expectancy', pass: chal.m.expR > 0, detail: `${chal.m.expR >= 0 ? '+' : ''}${chal.m.expR.toFixed(2)}R per trade` },
+    { label: 'Profit factor above threshold', pass: chal.m.pf >= 1.5, detail: `PF ${chal.m.pf.toFixed(2)} (min 1.50)` },
+    { label: 'Drawdown within limit', pass: chal.m.maxDD <= 20, detail: `−${chal.m.maxDD.toFixed(1)}% (max 20%)` },
+    { label: 'OOS degradation bounded', pass: rot.oos <= 15, detail: `−${rot.oos}% vs in-sample (max 15%)` },
+    { label: 'No cross-regime degradation', pass: minRegimeScore(chal) >= 0.55, detail: `worst allowed-regime score ${minRegimeScore(chal).toFixed(2)} (min 0.55)` },
+    { label: 'Backtest + paper validation', pass: chal.m.paperTrades >= 30 && chal.m.wfStab >= 0.6, detail: `${chal.m.paperTrades} paper trades · WF stability ${chal.m.wfStab.toFixed(2)}` },
+    { label: 'Risk parameters unchanged', pass: riskRank(chal.risk) <= riskRank(inc.risk) && chal.m.maxDD <= inc.m.maxDD + 2, detail: `${chal.risk} vs ${inc.risk} · DD Δ ${(chal.m.maxDD - inc.m.maxDD).toFixed(1)}pp` },
+    { label: 'Policy allows rotation', pass: !s.riskLocked && coolOk, detail: s.riskLocked ? 'risk lock active' : coolOk ? 'cooldown clear' : 'rotation cooldown running' },
+    { label: 'Immutable audit record', pass: true, detail: `event ${rot.id} append-only` },
+  ];
+}
+
 export function mkSnapshot(strategies: Strategy[]): RankSnapshot {
   const { tops } = rankAll(strategies, 0.005);
   return {
@@ -250,12 +281,13 @@ export function mkSnapshot(strategies: Strategy[]): RankSnapshot {
 }
 
 /* ---------------- scanner / signals ---------------- */
-const SETUPS = ['BOS-CONTINUATION', 'CHoCH-REVERSAL', 'LIQ-SWEEP', 'FVG-FILL', 'BREAKOUT-RETEST', 'OB-REJECTION', 'VWAP-FADE', 'MOMENTUM-IMPULSE'] as const;
+const SETUPS = ['BOS-CONTINUATION', 'CHoCH-REVERSAL', 'LIQ-SWEEP', 'FVG-FILL', 'BREAKOUT-RETEST', 'OB-REJECTION', 'VWAP-FADE', 'MOMENTUM-IMPULSE', 'ADX-RSI-PULLBACK'] as const;
 export const SETUP_STRAT: Record<string, string> = {
   'BOS-CONTINUATION': 'fvg-continuation', 'FVG-FILL': 'fvg-continuation',
   'BREAKOUT-RETEST': 'london-breakout', 'LIQ-SWEEP': 'liq-sweep-choch',
   'CHoCH-REVERSAL': 'liq-sweep-choch', 'OB-REJECTION': 'ob-sweep-reversal',
   'VWAP-FADE': 'vwap-fade', 'MOMENTUM-IMPULSE': 'momentum-impulse',
+  'ADX-RSI-PULLBACK': 'adx-rsi-pullback',
 };
 
 export function mkScanRow(): ScanRow {
@@ -511,7 +543,11 @@ export function seedState(settings?: Partial<Settings>): AppState {
     activity: seedActivity(),
     settings: set,
     riskLocked: false, lockReason: null, lockTick: 0,
-    consLosses: 0, cooldownLeft: 0, tuneVer: 7,
+    consLosses: 0, cooldownLeft: 0, tuneVer: 12,
+    tuneLog: [
+      { id: nid('tl'), tick: 1240, time: Date.now() - 42 * 60000, param: 'minScore' as const, from: 71, to: 72, status: 'CONFIRMED' as const, reason: 'WR 78/76/75% (15/30/45w) · expR +0.46R · PF 1.71 · DD 1.1%' },
+      { id: nid('tl'), tick: 210, time: Date.now() - 3 * 3600000, param: 'minScore' as const, from: 73, to: 72, status: 'ROLLED_BACK' as const, reason: 'post-tune WR fell to 41% over 16 trades → threshold restored' },
+    ],
     toasts: [],
     notifs: seedActivity().slice(0, 5).map((a, i) => ({ id: nid('ntf'), time: a.time, level: a.level, text: a.text, read: i > 1 })),
     benchHist: Array.from({ length: 40 }, (_, i) => +(25000 * (1 + Math.sin(i / 9) * 0.004 + rnd(-0.002, 0.002))).toFixed(2)),
@@ -779,12 +815,39 @@ export function step(prev: AppState): AppState {
     }
   }
 
-  /* self-upgrade: pending rotations self-execute immediately — audit stays immutable */
+  /* self-upgrade: pending rotations self-execute only after the 6-tick review window — audit stays immutable */
   if (set.autoUpgrade && !s.riskLocked) {
     const pend = s.rotations.find((r) => r.status === 'PROPOSED');
-    if (pend) {
+    if (pend && s.t - pend.tick >= 6) {
       execRotation(s, 'LEARNING-Ω', true);
-      s.toasts.push(mkToast('ok', `Self-upgrade: rotation auto-executed — ${pend.toId} → ACTIVE in ${pend.regime}`));
+      s.toasts.push(mkToast('ok', `Self-upgrade: rotation auto-executed after review — ${pend.toId} → ACTIVE in ${pend.regime}`));
+    }
+  }
+
+  /* rotation rollback watch — if the promoted strategy deteriorates live, append an
+     immutable ROLLBACK event and restore the previous incumbent */
+  {
+    const rot = s.rotations.find((r) => r.status === 'EXECUTED' && r.approver !== 'ROLLBACK-Ω');
+    if (rot && s.t - rot.tick >= 40) {
+      const post = s.closed.filter((t) => t.stratId === rot.toId && (t.closeTime ?? 0) > rot.time).slice(0, 10);
+      if (post.length >= 8) {
+        const avgR = post.reduce((a, t) => a + (t.r ?? 0), 0) / post.length;
+        if (avgR < -0.2) {
+          const from = s.strategies.find((x) => x.id === rot.toId);
+          const to = s.strategies.find((x) => x.id === rot.fromId);
+          if (from) from.status = 'STANDBY';
+          if (to) to.status = 'ACTIVE';
+          s.rotations.unshift({
+            id: nid('rot'), tick: s.t, time: Date.now(), regime: rot.regime,
+            fromId: rot.toId, fromVer: from?.version ?? 0, toId: rot.fromId, toVer: to?.version ?? 0,
+            margin: 0, oos: rot.oos, paper: post.length, coolOk: true,
+            status: 'EXECUTED', approver: 'ROLLBACK-Ω',
+          });
+          A.push(mkAct('crit', `ROTATION ROLLBACK (${rot.regime}): ${rot.toId} deteriorated (avgR ${avgR.toFixed(2)} over ${post.length} live trades) → ${rot.fromId} restored to ACTIVE — immutable event appended`, 'ROTATOR'));
+          memAdd.push(mkMem('ROTATION', `Rollback: ${rot.toId} → STANDBY, ${rot.fromId} restored after live degradation`, 190));
+          s.toasts.push(mkToast('crit', `Rotation rolled back — ${rot.fromId} restored in ${rot.regime}`));
+        }
+      }
     }
   }
 
@@ -802,7 +865,12 @@ export function step(prev: AppState): AppState {
         const chal = sorted(s.strategies.filter((x) => (x.status === 'STANDBY' || x.status === 'PAPER') && x.allowedRegimes.includes(r)))[0];
         if (!inc || !chal) continue;
         const margin = (chal.scores[r] ?? 0) - (inc.scores[r] ?? 0);
-        if (margin >= 0.06 && chal.m.trades >= 150 && chal.m.oosDeg <= 15 && chal.m.paperTrades >= 30 && coolOk && !s.riskLocked && Math.random() < 0.5) {
+        const gatesPass = margin >= 0.06 && chal.m.trades >= 150 && chal.m.oosDeg <= 15 && chal.m.paperTrades >= 30
+          && chal.m.expR > 0 && chal.m.pf >= 1.5 && chal.m.maxDD <= 20
+          && minRegimeScore(chal) >= 0.55
+          && riskRank(chal.risk) <= riskRank(inc.risk) && chal.m.maxDD <= inc.m.maxDD + 2
+          && coolOk && !s.riskLocked;
+        if (gatesPass && Math.random() < 0.5) {
           s.rotations.unshift({
             id: nid('rot'), tick: s.t, time: Date.now(), regime: r,
             fromId: inc.id, fromVer: inc.version, toId: chal.id, toVer: chal.version,
@@ -856,35 +924,77 @@ export function step(prev: AppState): AppState {
     }
   }
 
-  /* self-upgrade: bounded self-tuning of SAFE validator params from live performance.
-     Hard rules (daily-loss, minRR, maxOpen, blackout) are NEVER auto-tuned. */
+  /* ------------------------------------------------------------------
+     SELF-UPGRADE v2 — hardened score-gate tuning.
+     Only minScore may move, inside a hard 70–85 band.
+     Guards: sample ≥ 30 · multi-window WR check · expectancy + PF + DD ·
+     ≈24h market-time cooldown · automatic rollback on deterioration.
+     Risk %, position sizing & destructive actions are MANUAL ONLY.
+     ------------------------------------------------------------------ */
   if (set.autoUpgrade && s.t % 40 === 0 && !s.riskLocked) {
-    const last = s.closed.slice(0, 12);
-    if (last.length >= 6) {
-      const wr = last.filter((t) => (t.pnl ?? 0) >= 0).length / last.length;
-      const notes: string[] = [];
-      if (wr < 0.45 && s.settings.minScore < 85) {
-        const o = s.settings.minScore; s.settings.minScore = o + 1;
-        notes.push(`minScore ${o}→${o + 1} (win-rate ${(wr * 100).toFixed(0)}% over last ${last.length})`);
-      } else if (wr > 0.62 && s.settings.minScore > 65) {
-        const o = s.settings.minScore; s.settings.minScore = o - 1;
-        notes.push(`minScore ${o}→${o - 1} (win-rate ${(wr * 100).toFixed(0)}% over last ${last.length})`);
+    const closed = s.closed;
+    const n = closed.length;
+    const lastTune = s.tuneLog.find((t) => t.status === 'LIVE');
+
+    /* 1) ROLLBACK WATCH — judge the last live tune on the trades closed after it */
+    if (lastTune) {
+      const post = closed.filter((t) => (t.closeTime ?? 0) > lastTune.time);
+      if (post.length >= 15) {
+        const pwr = post.filter((t) => (t.pnl ?? 0) >= 0).length / post.length;
+        const pr = post.reduce((a, t) => a + (t.r ?? 0), 0) / post.length;
+        if (pwr < 0.42 || pr < 0) {
+          s.settings.minScore = lastTune.from;
+          lastTune.status = 'ROLLED_BACK';
+          A.push(mkAct('crit', `SELF-TUNE ROLLBACK: minScore restored ${lastTune.to}→${lastTune.from} — post-tune WR ${(pwr * 100).toFixed(0)}%, avgR ${pr.toFixed(2)} over ${post.length} trades`, 'LEARNING'));
+          memAdd.push(mkMem('SELF-TUNE', `Rollback executed: minScore back to ${lastTune.from} after deterioration`, 190));
+          s.toasts.push(mkToast('crit', `Self-tune rolled back — minScore restored to ${lastTune.from}`));
+        } else {
+          lastTune.status = 'CONFIRMED';
+          A.push(mkAct('ok', `SELF-TUNE CONFIRMED: minScore ${lastTune.to} holds — post-tune WR ${(pwr * 100).toFixed(0)}%, avgR +${pr.toFixed(2)} over ${post.length} trades`, 'LEARNING'));
+        }
       }
-      const eq = s.equityHist.slice(-60);
+    }
+
+    /* 2) NEW ADJUSTMENT — only with no live tune pending and cooldown elapsed */
+    const anyTune = s.tuneLog[0];
+    const coolOk = !anyTune || s.t - anyTune.tick >= 1150; /* ≈24h of market time */
+    if (coolOk && !s.tuneLog.some((t) => t.status === 'LIVE') && n >= 30) {
+      const winOf = (w: number) => { const g = closed.slice(0, w); return g.filter((t) => (t.pnl ?? 0) >= 0).length / w; };
+      const rOf = (w: number) => closed.slice(0, w).reduce((a, t) => a + (t.r ?? 0), 0) / w;
+      const pfOf = (w: number) => {
+        const g = closed.slice(0, w);
+        const gross = g.filter((t) => (t.pnl ?? 0) > 0).reduce((a, t) => a + (t.pnl ?? 0), 0);
+        const loss = Math.abs(g.filter((t) => (t.pnl ?? 0) < 0).reduce((a, t) => a + (t.pnl ?? 0), 0));
+        return loss > 0 ? gross / loss : (gross > 0 ? 9 : 0);
+      };
+      const eq = s.equityHist.slice(-80);
       let peak = -Infinity, dd = 0;
       for (const v of eq) { peak = Math.max(peak, v); dd = Math.max(dd, ((peak - v) / peak) * 100); }
-      if (dd > 2 && s.settings.riskPct > 0.4) {
-        const o = s.settings.riskPct; s.settings.riskPct = +Math.max(0.4, o - 0.05).toFixed(2);
-        notes.push(`riskPct ${o}%→${s.settings.riskPct}% (drawdown ${dd.toFixed(1)}%)`);
-      } else if (dd < 0.8 && wr > 0.55 && s.settings.riskPct < 1.25) {
-        const o = s.settings.riskPct; s.settings.riskPct = +Math.min(1.25, o + 0.05).toFixed(2);
-        notes.push(`riskPct ${o}%→${s.settings.riskPct}% (clean equity, WR ${(wr * 100).toFixed(0)}%)`);
+      const windows = [15, 30, 45].filter((w) => w <= n);
+      const wrs = windows.map(winOf);
+      const allStrong = wrs.every((w) => w >= 0.75);                 /* WR ≥ 75% across EVERY rolling window */
+      const expR30 = rOf(30); const pf30 = pfOf(30);
+      const anyWeak = wrs.some((w) => w < 0.45);
+      let note: { from: number; to: number; reason: string } | null = null;
+      if (anyWeak || expR30 < 0.05 || pf30 < 1.15) {
+        if (s.settings.minScore < 85) {
+          const o = s.settings.minScore;
+          note = { from: o, to: o + 1, reason: `tighten — WR ${wrs.map((w) => (w * 100).toFixed(0)).join('/')}% (15/30/45w) · expR ${expR30 >= 0 ? '+' : ''}${expR30.toFixed(2)}R · PF ${pf30.toFixed(2)} · DD ${dd.toFixed(1)}%` };
+        }
+      } else if (allStrong && expR30 >= 0.4 && pf30 >= 1.6 && dd < 2.5) {
+        if (s.settings.minScore > 70) {                              /* FLOOR — never below 70 */
+          const o = s.settings.minScore;
+          note = { from: o, to: o - 1, reason: `loosen — WR ${wrs.map((w) => (w * 100).toFixed(0)).join('/')}% (15/30/45w) · expR +${expR30.toFixed(2)}R · PF ${pf30.toFixed(2)} · DD ${dd.toFixed(1)}%` };
+        }
       }
-      if (notes.length) {
+      if (note) {
+        s.settings.minScore = note.to;
         s.tuneVer += 1;
-        A.push(mkAct('ok', `SELF-TUNE v${s.tuneVer}: ${notes.join(' · ')} — bounded, reversible, audited`, 'LEARNING'));
-        memAdd.push(mkMem('SELF-TUNE', `Engine re-tuned: ${notes.join(' · ')}`, 170));
-        s.toasts.push(mkToast('ok', `Self-upgrade v${s.tuneVer} — ${notes[0]}`));
+        s.tuneLog.unshift({ id: nid('tl'), tick: s.t, time: Date.now(), param: 'minScore', from: note.from, to: note.to, status: 'LIVE', reason: note.reason });
+        s.tuneLog = s.tuneLog.slice(0, 8);
+        A.push(mkAct('ok', `SELF-TUNE v${s.tuneVer}: minScore ${note.from}→${note.to} (${note.reason}) — rollback armed`, 'LEARNING'));
+        memAdd.push(mkMem('SELF-TUNE', `minScore ${note.from}→${note.to}: ${note.reason}`, 180));
+        s.toasts.push(mkToast('ok', `Self-tune v${s.tuneVer}: minScore ${note.from}→${note.to} — rollback armed`));
       }
     }
   }

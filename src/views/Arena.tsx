@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../store';
-import { ago, hm, num, sgnMoney, SCORING_VERSION } from '../engine/sim';
+import { ago, hm, num, rotationGates, sgnMoney, SCORING_VERSION } from '../engine/sim';
 import type { Regime, Strategy } from '../engine/types';
 import { Badge, Bar, Btn, Dot, I, KV, Modal, PHead, Panel, Reveal, Tabs, Td, Th } from '../components/ui';
 
@@ -19,17 +19,8 @@ export default function Arena() {
 
   const inc = sorted.filter((x) => x.status === 'ACTIVE')[0];
   const chal = sorted.filter((x) => x.status === 'STANDBY' || x.status === 'PAPER')[0];
-  const margin = inc && chal ? (chal.scores[regime] ?? 0) - (inc.scores[regime] ?? 0) : 0;
-  const latestExec = s.rotations.find((r) => r.status === 'EXECUTED');
-  const coolOk = !latestExec || s.t - latestExec.tick > 300;
-  const guards = chal ? [
-    { k: 'Score margin ≥ 0.060', ok: margin >= 0.06, v: num(margin, 3) },
-    { k: 'Backtest sample ≥ 150', ok: chal.m.trades >= 150, v: `${chal.m.trades}` },
-    { k: 'OOS degradation ≤ 15%', ok: chal.m.oosDeg <= 15, v: `${chal.m.oosDeg}%` },
-    { k: 'Paper trades ≥ 30', ok: chal.m.paperTrades >= 30, v: `${chal.m.paperTrades}` },
-    { k: 'Rotation cooldown elapsed', ok: coolOk, v: coolOk ? 'ready' : 'cooling' },
-    { k: 'No active risk lock', ok: !s.riskLocked, v: s.riskLocked ? 'LOCKED' : 'clear' },
-  ] : [];
+  const gates = rotationGates(s);
+  const gatesPass = gates.length > 0 && gates.every((g) => g.pass);
 
   return (
     <div className="grid grid-cols-12 gap-3">
@@ -59,7 +50,7 @@ export default function Arena() {
                       <Td>
                         <span className="text-ink font-medium">{st.name}</span>
                         <span className="num text-[9px] text-faint ml-1.5">@v{st.version}</span>
-                        <span className="block label !text-[8px] !text-faint">{st.family} · {st.risk}</span>
+                        <span className="block label !text-[8px] !text-faint">{st.role} · {st.family} · {st.risk}</span>
                       </Td>
                       <Td><Badge tone={statusTone[st.status]}>{st.status === 'STANDBY' && <I n="eye" s={9} />}{st.status}</Badge></Td>
                       <Td right className={st.m.pf >= 1.8 ? 'text-up' : st.m.pf < 1.3 ? 'text-down' : ''}>{st.m.pf.toFixed(2)}</Td>
@@ -97,7 +88,7 @@ export default function Arena() {
         {pending && (
           <Reveal>
             <Panel corners hud className="border-warn/40">
-              <PHead icon="alert" title="Rotation Proposal — Approval Required" right={<Badge tone="warn"><Dot tone="warn" pulse />PENDING</Badge>} />
+              <PHead icon="alert" title={s.settings.autoUpgrade ? 'Rotation Queued — Auto-Executes After Review' : 'Rotation Proposal — Approval Required'} right={<Badge tone="warn"><Dot tone="warn" pulse />{s.settings.autoUpgrade ? `REVIEW ${Math.max(0, 6 - (s.t - pending.tick))}t` : 'PENDING'}</Badge>} />
               <div className="p-4">
                 <div className="flex items-center gap-3">
                   <div className="flex-1 border border-line rounded-[4px] px-3 py-2 text-center">
@@ -124,7 +115,11 @@ export default function Arena() {
                   <Btn tone="ok" className="flex-1" onClick={() => { setConfirm(''); setModal('approve'); }}><I n="check" s={11} /> Approve</Btn>
                   <Btn tone="danger" className="flex-1" onClick={() => setModal('reject')}><I n="x" s={11} /> Reject</Btn>
                 </div>
-                <p className="text-[9.5px] text-faint mt-2 leading-relaxed">Approving writes an immutable RotationEvent, bumps the version and keeps rollback. The Learning Engine proposes — only you deploy.</p>
+                <p className="text-[9.5px] text-faint mt-2 leading-relaxed">
+                  {s.settings.autoUpgrade
+                    ? 'All 12 gates green → JARVIS self-executes after the review window (approver LEARNING-Ω). An immutable RotationEvent is written, version bumped, and a rollback watch arms on live performance.'
+                    : 'Approving writes an immutable RotationEvent, bumps the version and keeps rollback. The Learning Engine proposes — only you deploy.'}
+                </p>
               </div>
             </Panel>
           </Reveal>
@@ -132,28 +127,30 @@ export default function Arena() {
 
         <Reveal d={70}>
           <Panel hud>
-            <PHead icon="shield" title={`Auto-Rotator Guardrails — ${regime.replace('_', ' ')}`} />
+            <PHead icon="shield" title="Rotation Gate Protocol — All Must Pass" right={<Badge tone={gatesPass ? 'up' : 'warn'}>{gates.filter((g) => g.pass).length}/{gates.length || 12}</Badge>} />
             <div className="p-3 space-y-1.5">
-              {inc && chal ? (
+              {gates.length === 0 ? (
+                <p className="text-[11px] text-faint p-1">No rotation under evaluation yet — the protocol arms when a challenger qualifies.</p>
+              ) : (
                 <>
                   <p className="text-[10.5px] text-dim mb-2">
-                    Challenger <span className="text-ink">{chal.name}@v{chal.version}</span> vs incumbent <span className="text-ink">{inc.name}@v{inc.version}</span>
+                    {pending ? <>Proposal <span className="text-ink">{pending.toId}</span> over <span className="text-ink">{pending.fromId}</span> ({pending.regime})</> : 'Last evaluated rotation'}
                   </p>
-                  {guards.map((g) => (
-                    <div key={g.k} className="flex items-center gap-2.5">
-                      <span className={g.ok ? 'text-up' : 'text-down'}><I n={g.ok ? 'check' : 'x'} s={12} /></span>
-                      <span className="text-[10.5px] text-dim flex-1">{g.k}</span>
-                      <span className={`num text-[10px] ${g.ok ? 'text-up' : 'text-down'}`}>{g.v}</span>
+                  {gates.map((g) => (
+                    <div key={g.label} className="flex items-center gap-2.5 group">
+                      <span className={g.pass ? 'text-up' : 'text-down'}><I n={g.pass ? 'check' : 'x'} s={12} /></span>
+                      <span className="text-[10.5px] text-dim flex-1">{g.label}</span>
+                      <span className={`num text-[9px] ${g.pass ? 'text-faint' : 'text-down'}`} title={g.detail}>{g.detail}</span>
                     </div>
                   ))}
                   <div className="pt-2 border-t border-line/60 mt-2">
-                    <Bar v={guards.filter((g) => g.ok).length} max={guards.length} tone={guards.every((g) => g.ok) ? 'up' : 'warn'} h={5} />
-                    <div className="label !text-[8px] mt-1.5">{guards.filter((g) => g.ok).length}/{guards.length} conditions — {guards.every((g) => g.ok)
-                      ? (s.settings.autoUpgrade ? 'self-executes next tick · approver LEARNING-Ω · audit immutable' : 'proposal will raise on next rank tick')
-                      : 'waiting on conditions'}</div>
+                    <Bar v={gates.filter((g) => g.pass).length} max={gates.length} tone={gatesPass ? 'up' : 'warn'} h={5} />
+                    <div className="label !text-[8px] mt-1.5">{gates.filter((g) => g.pass).length}/{gates.length} gates — {gatesPass
+                      ? (s.settings.autoUpgrade ? 'auto-executes after review · approver LEARNING-Ω · rollback watch armed' : 'eligible — awaits operator deploy')
+                      : 'JARVIS may not rotate until every gate is green'}</div>
                   </div>
                 </>
-              ) : <p className="text-[11px] text-faint p-1">No challenger available for this regime.</p>}
+              )}
             </div>
           </Panel>
         </Reveal>

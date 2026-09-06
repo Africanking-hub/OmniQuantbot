@@ -27,7 +27,7 @@ export interface StrategyMetrics {
 }
 
 export interface Strategy {
-  id: string; name: string; version: number; status: StratStatus; family: string;
+  id: string; name: string; role: string; version: number; status: StratStatus; family: string;
   allowedRegimes: Regime[]; risk: RiskProfile; params: Record<string, number>;
   m: StrategyMetrics; shadowPnl: number; equityCurve: number[];
   scores: Partial<Record<Regime, number>>;
@@ -83,6 +83,13 @@ export interface NewsItem {
 
 export interface Notif { id: string; time: number; level: 'info' | 'ok' | 'warn' | 'crit'; text: string; read: boolean }
 
+export interface TuneEntry {
+  id: string; tick: number; time: number; param: 'minScore';
+  from: number; to: number;
+  status: 'LIVE' | 'CONFIRMED' | 'ROLLED_BACK';
+  reason: string;
+}
+
 export interface WorkingMem {
   id: string; time: number; kind: string; text: string; ttl: number; max: number;
 }
@@ -128,6 +135,7 @@ export interface AppState {
   settings: Settings;
   riskLocked: boolean; lockReason: string | null; lockTick: number;
   consLosses: number; cooldownLeft: number; tuneVer: number;
+  tuneLog: TuneEntry[];
   toasts: Toast[]; notifs: Notif[]; benchHist: number[];
   feed: FeedState;
   ui: UiState;
