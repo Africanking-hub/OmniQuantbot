@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { StoreProvider, useApp } from './store';
 import { exportCsv, sessionOf, clockUTC, sgnMoney } from './engine/sim';
 import { Badge, Btn, Dot, FlashNum, I, Modal } from './components/ui';
+import { Boot } from './components/Boot';
 import Command from './views/Command';
 import Terminal from './views/Terminal';
 import { BrainView, ScannerView } from './views/ScannerBrain';
@@ -141,6 +142,7 @@ function Shell() {
   const [pal, setPal] = useState(false);
   const [liveModal, setLiveModal] = useState(false);
   const [typed, setTyped] = useState('');
+  const [booting, setBooting] = useState(true);
   const view = s.ui.view;
 
   useEffect(() => {
@@ -271,6 +273,7 @@ function Shell() {
 
       <Palette open={pal} onClose={() => setPal(false)} />
       <Toasts />
+      {booting && <Boot onDone={() => setBooting(false)} />}
 
       <Modal open={liveModal} onClose={() => setLiveModal(false)} title="Arm Live Mode" icon="alert" w={440}>
         <p className="text-[12px] text-dim leading-relaxed">

@@ -4,6 +4,47 @@ import { ago, num, sgnMoney, REGIME_POLICY } from '../engine/sim';
 import type { Candle, Dir, Regime } from '../engine/types';
 import { Badge, Btn, Dot, FlashNum, I, KV, PHead, Panel, Reveal } from '../components/ui';
 import { Candles } from '../components/charts';
+import type { SymbolState } from '../engine/types';
+
+function DepthBook({ z, tick }: { z: SymbolState; tick: number }) {
+  const rows = useMemo(() => {
+    let seed = ((tick + 7) * 2654435761 + z.sym.charCodeAt(0) * 97) >>> 0;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const step = Math.max(z.spread * 1.6, z.atr * 0.05);
+    const mk = (sign: 1 | -1) => Array.from({ length: 7 }, (_, i) => ({
+      p: z.price + sign * (z.spread / 2 + step * (i + 0.6 + rnd() * 0.5)),
+      size: +(0.08 + rnd() * 2.4 * (1 + i * 0.22)).toFixed(3),
+    }));
+    const bids = mk(-1);
+    const asks = mk(1).reverse();
+    const max = Math.max(...bids.map((r) => r.size), ...asks.map((r) => r.size));
+    return { bids, asks, max };
+  }, [tick, z.sym, z.price, z.spread, z.atr]);
+
+  const row = (r: { p: number; size: number }, side: 'bid' | 'ask', i: number) => (
+    <div key={`${side}${i}`} className="relative grid grid-cols-2 px-2.5 py-[2.5px] text-[10px] num">
+      <div className={`absolute inset-y-0 ${side === 'ask' ? 'right-0 bg-down/10' : 'left-0 bg-up/10'} transition-all duration-300`}
+        style={{ width: `${(r.size / rows.max) * 100}%` }} />
+      <span className={`relative z-10 ${side === 'ask' ? 'text-down' : 'text-up'}`}>{num(r.p, z.dp)}</span>
+      <span className="relative z-10 text-right text-dim">{r.size.toFixed(3)}</span>
+    </div>
+  );
+
+  return (
+    <div className="p-2.5">
+      <div className="space-y-[1px]">{rows.asks.map((r, i) => row(r, 'ask', i))}</div>
+      <div className="my-1.5 flex items-center justify-between border-y border-line/70 py-1.5 px-2.5">
+        <FlashNum v={z.price} dp={z.dp} className="text-[12px] font-semibold text-ink" />
+        <span className="num text-[9px] text-faint">spread {num(z.spread, z.dp)}</span>
+      </div>
+      <div className="space-y-[1px]">{rows.bids.map((r, i) => row(r, 'bid', i))}</div>
+      <div className="flex justify-between mt-2 px-2.5">
+        <span className="label !text-[8px]">bid size</span>
+        <span className="label !text-[8px]">ask size</span>
+      </div>
+    </div>
+  );
+}
 
 const regimeTone: Record<Regime, string> = { TRENDING: 'acc', RANGING: 'info', EXPANSION: 'warn', HIGH_VOL: 'down', UNCLEAR: 'dim' };
 
@@ -135,7 +176,41 @@ export default function Terminal() {
               <KV k="Session" v={new Date().getUTCHours() >= 12 && new Date().getUTCHours() < 21 ? 'NEW YORK' : 'LONDON'} />
               <KV k="Sentiment" v={`${Math.round(s.sentiment)}`} />
             </div>
+            <div className="px-3.5 pb-3">
+              <div className="label !text-[8.5px] mb-1.5">MTF confluence — data-derived bias</div>
+              <div className="flex gap-1.5">
+                {[{ l: 'M15', k: 1 }, { l: 'H1', k: 4 }, { l: 'H4', k: 16 }].map(({ l, k }) => {
+                  const past = sym.candles[Math.max(0, sym.candles.length - 1 - k)];
+                  const unit = sym.atr / sym.price;
+                  const ch = (sym.price - past.c) / past.c;
+                  const b = ch > unit * 0.6 ? 'UP' : ch < -unit * 0.6 ? 'DN' : 'FLAT';
+                  const boxCls = b === 'UP' ? 'border-up/40 bg-up/6' : b === 'DN' ? 'border-down/40 bg-down/6' : 'border-line';
+                  const txtCls = b === 'UP' ? 'text-up' : b === 'DN' ? 'text-down' : 'text-faint';
+                  const agree = [{ k: 1 }, { k: 4 }, { k: 16 }].filter((x) => {
+                    const p = sym.candles[Math.max(0, sym.candles.length - 1 - x.k)];
+                    const c = (sym.price - p.c) / p.c;
+                    return (c > unit * 0.6 ? 'UP' : c < -unit * 0.6 ? 'DN' : 'FLAT') === b && b !== 'FLAT';
+                  }).length;
+                  return (
+                    <div key={l} className={`flex-1 border rounded-[4px] py-1.5 text-center transition-colors ${boxCls}`}>
+                      <div className="label !text-[8px]">{l}</div>
+                      <div className={`num text-[10px] font-semibold ${txtCls}`}>{b === 'UP' ? '▲ UP' : b === 'DN' ? '▼ DN' : '— FLAT'}</div>
+                      {l === 'H4' && <div className="label !text-[7px] mt-0.5">{b !== 'FLAT' ? `${agree}/3 agree` : 'no edge'}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             <p className="px-3.5 pb-3 text-[10px] text-faint leading-relaxed">{REGIME_POLICY[sym.regime]}</p>
+          </Panel>
+        </Reveal>
+
+        <Reveal d={175}>
+          <Panel hud>
+            <PHead icon="layers" title="Order Book — L2 Depth" right={
+              <Badge tone={sym.liveSym ? 'up' : 'dim'}><Dot tone={sym.liveSym ? 'up' : 'dim'} pulse={!!sym.liveSym} />{sym.liveSym ? 'LIVE DEPTH' : 'SYNTH DEPTH'}</Badge>
+            } />
+            <DepthBook z={sym} tick={s.t} />
           </Panel>
         </Reveal>
 

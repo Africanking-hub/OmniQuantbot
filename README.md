@@ -1,0 +1,62 @@
+# JARVIS OMEGA — Trading Intelligence OS
+
+A multi-engine trading intelligence system, not one giant trading agent. Specialized modules
+continuously feed each other; the system improves only through the gated loop:
+
+**OBSERVE → RECORD → ANALYZE → BACKTEST → VALIDATE → PAPER → APPROVE → DEPLOY**
+
+## Engines
+
+| Engine | Job |
+|---|---|
+| Market Data | FX · crypto · indices · commodities — **live Binance WS for BTC/ETH**, sim fallback with auto-reconnect |
+| Market Scanner | 24/7 setups: breakouts, sweeps, armed→triggered lifecycle |
+| Price Action Intel | BOS / CHoCH, S/R, liquidity, order blocks, FVG (data-derived chart overlays) |
+| News & Sentiment | Economic calendar, fear/greed, impact score → sizing & blackouts |
+| Decision Brain | Regime-aware BUY / SELL / NO TRADE with sub-engine votes + explanation |
+| Signal Validator | min score · regime allowlist · news filter · min RR — every decision recorded |
+| Strategy Universe | Versioned strategies, params, allowed regimes, risk profile (`ACTIVE/STANDBY/PAPER/RETIRED/CANDIDATE`) |
+| Backtest Lab | Walk-forward, OOS, Monte Carlo ×2000, sensitivity grid, cost model |
+| Ranker | Composite per regime (PF + expectancy-R + Sharpe + WF stability + sample − DD/OOS penalties), snapshots with `scoring_version` |
+| Auto-Rotator | Proposes/executes only on margin ≥ 0.06, sample ≥ 150, OOS ≤ 15%, paper ≥ 30, cooldown, no risk-lock — immutable RotationEvents |
+| Risk Engine | risk%, daily-loss lock, max open, min RR, no revenge, no chase — a veto nothing overrides |
+| Execution | Partials at TP1, stop-to-BE, trail at TP2, flatten at TP3 |
+| Memory | Working (decaying) + Procedural (rules) + Historical trade DB (`strategy_full_id`, `rotation_event_id`, tags) |
+| Learning | Insights → ProceduralRules; **autonomous mode** self-writes rules, auto-executes qualifying rotations, self-tunes safe gates within hard bounds — every write versioned and audited |
+
+## Regime policy
+
+`TRENDING/EXPANSION → trend & breakout · RANGING → mean reversion · HIGH_VOL → reduced risk · UNCLEAR → NO TRADE`
+
+## Hard rules (never auto-tuned)
+
+- daily loss > limit → **risk lock**, all entries blocked
+- setup score < threshold → NO TRADE
+- RR < min_rr → reject
+- HIGH-impact news blackout, max-open cap, revenge cooldown
+
+## UI
+
+Dark fintech HUD · 12 modules: Command Center, Terminal (multi-symbol candles + L2 depth + MTF confluence + order ticket),
+Scanner, Brain, Strategy Arena, Backtest Lab, Risk, Memory (journal filters + CSV export), Learning Loop (self-upgrade engine),
+Execution, Architecture, Settings · Paper/Live gating with typed arm · ⌘K command palette · live ticker · localStorage persistence.
+
+## Backend handoff
+
+- `docs/schema.sql` — Postgres DDL for all core entities (JSONB params/metrics, immutable `rotation_event`,
+  trigger-frozen closed-trade P&L, paper-mode default).
+- Next phase: API (`POST /signals`, `POST /trades`, `GET /ranks`, `POST /rotations/:id/approve`) against the
+  same state contract in `src/engine/types.ts`; swap the local reducer for the API client.
+
+## Run
+
+```
+npm install
+npm run dev      # local
+npm run build    # production
+```
+
+## Disclaimer
+
+Research prototype. **Not financial advice. No profit guarantee.** Market data is simulated except the
+BTC/ETH public Binance feed; all fills are simulated and nothing is routed to a broker.
