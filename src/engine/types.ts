@@ -101,7 +101,7 @@ export interface Settings {
   mode: 'PAPER' | 'LIVE';
   minScore: number; minRR: number; riskPct: number; dailyLossPct: number;
   maxOpen: number; cooldownTicks: number; newsBlackout: number; motion: boolean;
-  autoApproveLearning: boolean;
+  autoApproveLearning: boolean; autoUpgrade: boolean;
 }
 
 export interface UiState { view: string; termSym: string }
@@ -124,7 +124,7 @@ export interface AppState {
   activity: ActivityItem[];
   settings: Settings;
   riskLocked: boolean; lockReason: string | null; lockTick: number;
-  consLosses: number; cooldownLeft: number;
+  consLosses: number; cooldownLeft: number; tuneVer: number;
   toasts: Toast[];
   feed: FeedState;
   ui: UiState;

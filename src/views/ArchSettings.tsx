@@ -216,6 +216,13 @@ export function SettingsView() {
               </div>
               <Toggle on={set.autoApproveLearning} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoApproveLearning: v } })} />
             </div>
+            <div className={`border rounded-[4px] px-3 py-2.5 flex items-center justify-between ${set.autoUpgrade ? 'border-up/40 bg-up/5' : 'border-line/70 bg-panel2/30'}`}>
+              <div>
+                <div className={`text-[11px] ${set.autoUpgrade ? 'text-up' : 'text-dim'}`}>Autonomous self-upgrade</div>
+                <div className="text-[9px] text-faint">rules instant · qualifying rotations auto-execute · safe gates self-tune (65–85 / 0.40–1.25%)</div>
+              </div>
+              <Toggle on={set.autoUpgrade} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoUpgrade: v } })} />
+            </div>
           </div>
         </Panel>
       </Reveal>

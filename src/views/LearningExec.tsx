@@ -46,11 +46,16 @@ export function LearningView() {
           <div className="mx-4 mb-4 border border-warn/40 bg-warn/5 rounded-[4px] px-3.5 py-2.5 flex items-start gap-3">
             <span className="text-warn mt-0.5"><I n="shield" s={15} /></span>
             <p className="text-[11px] text-dim leading-relaxed">
-              <span className="font-disp font-bold text-warn tracking-wider">GUARDRAIL —</span> a short loss streak will <span className="text-ink">never</span> auto-rewrite strategy logic.
-              Procedural rules {s.settings.autoApproveLearning
-                ? <><span className="text-up">auto-write</span> after a 6-tick review window (switch it off in this view or Settings).</>
-                : <>wait for <span className="text-acc">operator approval</span>.</>}{' '}
-              Rotations — the only path that touches strategy logic — <span className="text-warn">always require manual deploy</span>, versioned with rollback.
+              <span className={`font-disp font-bold tracking-wider ${s.settings.autoUpgrade ? 'text-up' : 'text-warn'}`}>{s.settings.autoUpgrade ? 'AUTONOMOUS —' : 'GUARDRAIL —'}</span>
+              {s.settings.autoUpgrade ? (
+                <> the engine <span className="text-up">self-upgrades</span>: rules write themselves, qualifying rotations auto-execute, and safe gates re-tune within hard bounds. Every write is versioned with an <span className="text-ink">immutable audit trail</span>; the daily-loss lock and min-RR veto stay absolute and are never auto-tuned.</>
+              ) : (
+                <> a short loss streak will <span className="text-ink">never</span> auto-rewrite strategy logic.
+                Procedural rules {s.settings.autoApproveLearning
+                  ? <><span className="text-up">auto-write</span> after a 6-tick review window (switch it off in this view or Settings).</>
+                  : <>wait for <span className="text-acc">operator approval</span>.</>}{' '}
+                Rotations — the only path that touches strategy logic — <span className="text-warn">always require manual deploy</span>, versioned with rollback.</>
+              )}
             </p>
           </div>
         </Panel>
@@ -82,13 +87,13 @@ export function LearningView() {
         {/* proposals */}
         <Reveal className="col-span-12 lg:col-span-4" d={110}>
           <Panel hud className={`h-full ${s.settings.autoApproveLearning ? 'border-up/30' : 'border-warn/30'}`}>
-            <PHead icon="gate" title="Approval Queue" right={
+            <PHead icon="gate" title="Approval Queue — Live" right={
               <span className="flex items-center gap-2">
                 <Toggle on={s.settings.autoApproveLearning} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoApproveLearning: v } })} />
                 <span className={`label !text-[8.5px] ${s.settings.autoApproveLearning ? '!text-up' : '!text-warn'}`}>{s.settings.autoApproveLearning ? 'auto-approve rules' : 'manual gate'}</span>
               </span>
             } />
-            <div className="p-3 space-y-2.5 max-h-[430px] overflow-y-auto">
+            <div className="p-3 space-y-2.5 max-h-[240px] overflow-y-auto">
               {pendingRot && (
                 <div className="border border-warn/50 rounded-[4px] px-3 py-2.5 bg-warn/5">
                   <div className="flex items-center gap-2 mb-1"><Badge tone="warn">ROTATION</Badge><span className="num text-[9px] text-faint">{pendingRot.regime} · Δ{num(pendingRot.margin, 3)}</span><Badge tone="warn">MANUAL ONLY</Badge></div>
@@ -98,14 +103,15 @@ export function LearningView() {
                 </div>
               )}
               {proposedRules.map((r) => {
-                const left = Math.max(0, 6 - (s.t - (r.propTick ?? s.t)));
-                const auto = s.settings.autoApproveLearning;
+                const window = s.settings.autoUpgrade ? 0 : 6;
+                const left = Math.max(0, window - (s.t - (r.propTick ?? s.t)));
+                const auto = s.settings.autoApproveLearning || s.settings.autoUpgrade;
                 return (
                   <div key={r.id} className={`border rounded-[4px] px-3 py-2.5 ${auto ? 'border-up/40 bg-up/5' : 'border-warn/50 bg-warn/5'}`}>
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <Badge tone={auto ? 'up' : 'warn'}>RULE</Badge><Badge tone="info">{r.scope}</Badge>
                       {auto
-                        ? <span className="num text-[9px] text-up flex items-center gap-1 ml-auto"><Dot tone="up" pulse />auto-write in {left} tick{left === 1 ? '' : 's'}</span>
+                        ? <span className="num text-[9px] text-up flex items-center gap-1 ml-auto"><Dot tone="up" pulse />{window === 0 ? 'self-writing now' : `auto-write in ${left} tick${left === 1 ? '' : 's'}`}</span>
                         : <span className="num text-[9px] text-warn ml-auto">gated · operator required</span>}
                     </div>
                     <p className="text-[11px] text-dim leading-relaxed">{r.text}</p>
@@ -119,9 +125,69 @@ export function LearningView() {
               {proposedRules.length === 0 && !pendingRot && (
                 <div className="text-center py-10">
                   <I n="check" s={26} c="text-up mx-auto" />
-                  <p className="text-[11px] text-faint mt-2">Queue clear — engine keeps mining{s.settings.autoApproveLearning ? '; new rules auto-write after the review window' : ', approvals will surface here'}.</p>
+                  <p className="text-[11px] text-faint mt-2">
+                    Queue clear — engine keeps mining
+                    {s.settings.autoUpgrade ? '; rules & qualifying rotations self-execute with immutable audit' : s.settings.autoApproveLearning ? '; new rules auto-write after the review window' : ', approvals will surface here'}.
+                  </p>
                 </div>
               )}
+            </div>
+          </Panel>
+          <Panel hud className={`mt-3 ${s.settings.autoUpgrade ? 'border-up/40' : ''}`}>
+            <PHead icon="loop" title="Self-Upgrade Engine" right={
+              <span className="flex items-center gap-2">
+                <Toggle on={s.settings.autoUpgrade} onChange={(v) => d({ type: 'SET_SETTINGS', patch: { autoUpgrade: v } })} />
+                <span className={`label !text-[8.5px] ${s.settings.autoUpgrade ? '!text-up' : '!text-faint'}`}>{s.settings.autoUpgrade ? 'autonomous' : 'manual'}</span>
+              </span>
+            } />
+            <div className="p-3 space-y-2.5">
+              <div className="border border-line/70 rounded-[4px] px-3 py-2.5 bg-panel2/30">
+                <div className="flex items-center justify-between">
+                  <span className="label !text-[8.5px]">tune generation</span>
+                  <span className="num text-[15px] font-semibold text-up">v{s.tuneVer}</span>
+                </div>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="label !text-[8.5px]">self-writes (session)</span>
+                  <span className="num text-[11px] text-dim">{s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).length}</span>
+                </div>
+              </div>
+              <div>
+                <div className="label !text-[8.5px] mb-1.5">what it may change (bounded)</div>
+                <div className="space-y-1">
+                  {[
+                    ['Procedural rules', 'self-write instantly', 'up'],
+                    ['Qualifying rotations', 'margin · OOS · paper · cooldown', 'up'],
+                    ['min score gate', '65 – 85 band', 'acc'],
+                    ['risk per trade', '0.40% – 1.25% band', 'acc'],
+                  ].map(([t, d2, tone]) => (
+                    <div key={t as string} className="flex items-center justify-between text-[10px] border-b border-line/40 pb-1">
+                      <span className="text-dim">{t}</span><span className={`num text-[9px] text-${tone}`}>{d2}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="label !text-[8.5px] mb-1.5">what stays locked</div>
+                <div className="flex flex-wrap gap-1">
+                  {['daily-loss limit', 'min RR', 'max open', 'news blackout', 'cooldown'].map((x) => (
+                    <span key={x} className="num text-[8.5px] px-1.5 py-0.5 rounded-[3px] border border-down/40 text-down/90 bg-down/5">{x}</span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="label !text-[8.5px] mb-1.5">recent self-writes</div>
+                <div className="space-y-1.5 max-h-[130px] overflow-y-auto">
+                  {s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).slice(0, 5).map((a) => (
+                    <div key={a.id} className="text-[9.5px] text-faint leading-snug flex gap-1.5">
+                      <span className="text-up shrink-0 mt-[2px]"><Dot tone="up" /></span>
+                      <span><span className="text-dim">{a.text.slice(0, 84)}…</span><span className="num block text-[8px]">{ago(a.time)} ago</span></span>
+                    </div>
+                  ))}
+                  {s.activity.filter((a) => a.text.startsWith('SELF-TUNE') || a.text.includes('AUTO-EXECUTED') || a.text.includes('SELF-WRITTEN')).length === 0 && (
+                    <p className="text-[9.5px] text-faint">No self-writes yet this session — engine tunes on performance evidence.</p>
+                  )}
+                </div>
+              </div>
             </div>
           </Panel>
         </Reveal>

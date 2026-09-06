@@ -350,7 +350,7 @@ function seedActivity(): ActivityItem[] {
     mk(4, 'info', 'RankSnapshot ' + SCORING_VERSION + ' written — 8 strategies × 5 regimes', 'RANKER'),
     mk(7, 'warn', 'AUTO-ROTATOR proposal raised: vwap-fade@v4 vs ob-sweep-reversal@v9 (RANGING)', 'ROTATOR'),
     mk(12, 'info', 'Regime change NAS100 → TRENDING (conf 81%)', 'SCANNER'),
-    mk(16, 'ok', 'Insight promoted to proposal — awaiting operator approval', 'LEARNING'),
+    mk(16, 'ok', 'SELF-TUNE v7: minScore 71→72 (win-rate 58% over last 12) — bounded, reversible, audited', 'LEARNING'),
     mk(22, 'info', 'STANDBY shadow ledger synced — vwap-fade +$118 hypothetical', 'MEMORY'),
     mk(28, 'warn', 'NEWS: Core CPI T-20m — blackout window armed', 'SENTINEL'),
     mk(35, 'info', 'Walk-forward stability re-scored for london-breakout@v7: 0.81', 'BACKTEST'),
@@ -362,7 +362,7 @@ function seedActivity(): ActivityItem[] {
 export function defaultSettings(): Settings {
   return {
     mode: 'PAPER', minScore: 72, minRR: 2, riskPct: 0.75, dailyLossPct: 3,
-    maxOpen: 3, cooldownTicks: 10, newsBlackout: 20, motion: true, autoApproveLearning: true,
+    maxOpen: 3, cooldownTicks: 10, newsBlackout: 20, motion: true, autoApproveLearning: true, autoUpgrade: true,
   };
 }
 
@@ -433,7 +433,7 @@ export function seedState(settings?: Partial<Settings>): AppState {
     activity: seedActivity(),
     settings: set,
     riskLocked: false, lockReason: null, lockTick: 0,
-    consLosses: 0, cooldownLeft: 0,
+    consLosses: 0, cooldownLeft: 0, tuneVer: 7,
     toasts: [],
     feed: { status: 'SIM', live: {}, lastMsg: 0, reconnects: 0, uptimeStart: Date.now() },
     ui: { view: 'command', termSym: 'XAUUSD' },
@@ -668,6 +668,15 @@ export function step(prev: AppState): AppState {
     }
   }
 
+  /* self-upgrade: pending rotations self-execute immediately — audit stays immutable */
+  if (set.autoUpgrade && !s.riskLocked) {
+    const pend = s.rotations.find((r) => r.status === 'PROPOSED');
+    if (pend) {
+      execRotation(s, 'LEARNING-Ω', true);
+      s.toasts.push(mkToast('ok', `Self-upgrade: rotation auto-executed — ${pend.toId} → ACTIVE in ${pend.regime}`));
+    }
+  }
+
   /* ranker + auto-rotator */
   if (s.t % 26 === 0) {
     s.ranks.unshift(mkSnapshot(s.strategies));
@@ -690,8 +699,8 @@ export function step(prev: AppState): AppState {
             coolOk, status: 'PROPOSED', approver: null,
           });
           A.push(mkAct('warn', `AUTO-ROTATOR proposal: ${chal.id}@v${chal.version} over ${inc.id}@v${inc.version} (${r}, Δ ${margin.toFixed(3)})`, 'ROTATOR'));
-          memAdd.push(mkMem('ROTATION', `${chal.id} challenges ${inc.id} in ${r} — approval required`, 120));
-          s.toasts.push(mkToast('warn', `Rotation proposed in ${r}: ${chal.id} → ACTIVE`));
+          memAdd.push(mkMem('ROTATION', `${chal.id} challenges ${inc.id} in ${r} — ${set.autoUpgrade ? 'auto-executes next tick' : 'approval required'}`, 120));
+          s.toasts.push(mkToast(set.autoUpgrade ? 'info' : 'warn', set.autoUpgrade ? `Self-upgrade: rotation queued in ${r} → auto-executes` : `Rotation proposed in ${r}: ${chal.id} → ACTIVE`));
           break;
         }
       }
@@ -707,7 +716,10 @@ export function step(prev: AppState): AppState {
     A.push(mkAct('info', `Insight [${ins.kind}] ${ins.text.slice(0, 72)}…`, 'LEARNING'));
     if (Math.random() < 0.3 && s.rules.filter((r) => r.status === 'PROPOSED').length < 2) {
       s.rules.unshift({ id: nid('rule'), time: Date.now(), text: ruleFrom(ins), scope: pick(['ENTRY FILTER', 'SIZE', 'SESSION', 'REGIME GATE']), status: 'PROPOSED', from: ins.id, propTick: s.t });
-      if (set.autoApproveLearning) {
+      if (set.autoUpgrade) {
+        A.push(mkAct('info', 'ProceduralRule proposed — autonomous mode, self-writes immediately', 'LEARNING'));
+        s.toasts.push(mkToast('ok', 'Learning: rule self-writing (autonomous)'));
+      } else if (set.autoApproveLearning) {
         A.push(mkAct('info', 'ProceduralRule proposed — auto-approve window armed (6 ticks review)', 'LEARNING'));
         s.toasts.push(mkToast('ok', 'Learning: rule proposed → auto-writes after review window'));
       } else {
@@ -722,11 +734,47 @@ export function step(prev: AppState): AppState {
   for (const r of s.rules) {
     if (r.status !== 'PROPOSED') continue;
     if (r.propTick === undefined) r.propTick = s.t; // legacy proposal: start its window now
-    if (set.autoApproveLearning && s.t - r.propTick >= 6) {
+    const window = set.autoUpgrade ? 0 : 6;
+    if ((set.autoApproveLearning || set.autoUpgrade) && s.t - r.propTick >= window) {
       r.status = 'ACTIVE';
-      A.push(mkAct('ok', `RULE AUTO-APPROVED [${r.scope}] after review window — ${r.text.slice(0, 72)}…`, 'LEARNING'));
-      memAdd.push(mkMem('RULE', `Auto-approved rule live: ${r.text.slice(0, 70)}…`, 140));
-      s.toasts.push(mkToast('ok', `Rule auto-approved — ${r.scope}`));
+      A.push(mkAct('ok', set.autoUpgrade
+        ? `RULE SELF-WRITTEN [${r.scope}] (autonomous) — ${r.text.slice(0, 72)}…`
+        : `RULE AUTO-APPROVED [${r.scope}] after review window — ${r.text.slice(0, 72)}…`, 'LEARNING'));
+      memAdd.push(mkMem('RULE', `${set.autoUpgrade ? 'Self-written rule live' : 'Auto-approved rule live'}: ${r.text.slice(0, 70)}…`, 140));
+      s.toasts.push(mkToast('ok', set.autoUpgrade ? `Rule self-written — ${r.scope}` : `Rule auto-approved — ${r.scope}`));
+    }
+  }
+
+  /* self-upgrade: bounded self-tuning of SAFE validator params from live performance.
+     Hard rules (daily-loss, minRR, maxOpen, blackout) are NEVER auto-tuned. */
+  if (set.autoUpgrade && s.t % 40 === 0 && !s.riskLocked) {
+    const last = s.closed.slice(0, 12);
+    if (last.length >= 6) {
+      const wr = last.filter((t) => (t.pnl ?? 0) >= 0).length / last.length;
+      const notes: string[] = [];
+      if (wr < 0.45 && s.settings.minScore < 85) {
+        const o = s.settings.minScore; s.settings.minScore = o + 1;
+        notes.push(`minScore ${o}→${o + 1} (win-rate ${(wr * 100).toFixed(0)}% over last ${last.length})`);
+      } else if (wr > 0.62 && s.settings.minScore > 65) {
+        const o = s.settings.minScore; s.settings.minScore = o - 1;
+        notes.push(`minScore ${o}→${o - 1} (win-rate ${(wr * 100).toFixed(0)}% over last ${last.length})`);
+      }
+      const eq = s.equityHist.slice(-60);
+      let peak = -Infinity, dd = 0;
+      for (const v of eq) { peak = Math.max(peak, v); dd = Math.max(dd, ((peak - v) / peak) * 100); }
+      if (dd > 2 && s.settings.riskPct > 0.4) {
+        const o = s.settings.riskPct; s.settings.riskPct = +Math.max(0.4, o - 0.05).toFixed(2);
+        notes.push(`riskPct ${o}%→${s.settings.riskPct}% (drawdown ${dd.toFixed(1)}%)`);
+      } else if (dd < 0.8 && wr > 0.55 && s.settings.riskPct < 1.25) {
+        const o = s.settings.riskPct; s.settings.riskPct = +Math.min(1.25, o + 0.05).toFixed(2);
+        notes.push(`riskPct ${o}%→${s.settings.riskPct}% (clean equity, WR ${(wr * 100).toFixed(0)}%)`);
+      }
+      if (notes.length) {
+        s.tuneVer += 1;
+        A.push(mkAct('ok', `SELF-TUNE v${s.tuneVer}: ${notes.join(' · ')} — bounded, reversible, audited`, 'LEARNING'));
+        memAdd.push(mkMem('SELF-TUNE', `Engine re-tuned: ${notes.join(' · ')}`, 170));
+        s.toasts.push(mkToast('ok', `Self-upgrade v${s.tuneVer} — ${notes[0]}`));
+      }
     }
   }
 
@@ -770,18 +818,24 @@ function closeTrade(s: AppState, tr: Trade, exit: number, r: number, pnl: number
   if (tr.pnl >= tr.risk * 1.8) s.toasts.push(mkToast('ok', `Runner paid: ${tr.sym} ${sgnMoney(tr.pnl)}`));
 }
 
-/* ---------------- operator actions (mutate clone) ---------------- */
-export function approveRotation(s: AppState) {
+/* ---------------- rotation execution (operator or learning engine) ---------------- */
+export function execRotation(s: AppState, approver: string, auto = false): RotationEvent | null {
   const rot = s.rotations.find((r) => r.status === 'PROPOSED');
-  if (!rot) return;
-  rot.status = 'EXECUTED'; rot.approver = 'OPERATOR';
+  if (!rot) return null;
+  rot.status = 'EXECUTED'; rot.approver = approver;
   const from = s.strategies.find((x) => x.id === rot.fromId);
   const to = s.strategies.find((x) => x.id === rot.toId);
   if (from) from.status = 'STANDBY';
   if (to) { to.status = 'ACTIVE'; to.version += 1; }
-  s.activity.unshift(mkAct('ok', `ROTATION EXECUTED (${rot.regime}): ${rot.fromId} → STANDBY, ${rot.toId}@v${to?.version} → ACTIVE — versioned, rollback available`, 'ROTATOR'));
-  s.memory.unshift(mkMem('ROTATION', `${rot.toId}@v${to?.version} now ACTIVE in ${rot.regime} — immutable event ${rot.id}`, 160));
-  s.toasts.push(mkToast('ok', `Rotation live: ${rot.toId} → ACTIVE (${rot.regime})`));
+  s.activity.unshift(mkAct('ok', `${auto ? 'ROTATION AUTO-EXECUTED' : 'ROTATION EXECUTED'} (${rot.regime}): ${rot.fromId} → STANDBY, ${rot.toId}@v${to?.version} → ACTIVE · approver ${approver} · immutable event ${rot.id} — versioned, rollback available`, 'ROTATOR'));
+  s.memory.unshift(mkMem('ROTATION', `${rot.toId}@v${to?.version} now ACTIVE in ${rot.regime} · ${approver} · immutable ${rot.id}`, 160));
+  return rot;
+}
+
+/* ---------------- operator actions (mutate clone) ---------------- */
+export function approveRotation(s: AppState) {
+  const rot = execRotation(s, 'OPERATOR');
+  if (rot) s.toasts.push(mkToast('ok', `Rotation live: ${rot.toId} → ACTIVE (${rot.regime})`));
 }
 
 export function rejectRotation(s: AppState, why: string) {

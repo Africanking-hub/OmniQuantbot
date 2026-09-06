@@ -148,7 +148,9 @@ export default function Arena() {
                   ))}
                   <div className="pt-2 border-t border-line/60 mt-2">
                     <Bar v={guards.filter((g) => g.ok).length} max={guards.length} tone={guards.every((g) => g.ok) ? 'up' : 'warn'} h={5} />
-                    <div className="label !text-[8px] mt-1.5">{guards.filter((g) => g.ok).length}/{guards.length} conditions — {guards.every((g) => g.ok) ? 'proposal will raise on next rank tick' : 'waiting on conditions'}</div>
+                    <div className="label !text-[8px] mt-1.5">{guards.filter((g) => g.ok).length}/{guards.length} conditions — {guards.every((g) => g.ok)
+                      ? (s.settings.autoUpgrade ? 'self-executes next tick · approver LEARNING-Ω · audit immutable' : 'proposal will raise on next rank tick')
+                      : 'waiting on conditions'}</div>
                   </div>
                 </>
               ) : <p className="text-[11px] text-faint p-1">No challenger available for this regime.</p>}
