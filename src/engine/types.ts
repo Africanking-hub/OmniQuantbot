@@ -9,6 +9,15 @@ export interface SymbolState {
   sym: string; name: string; cls: string; dp: number;
   price: number; prev: number; dayOpen: number; spread: number; atr: number;
   candles: Candle[]; regime: Regime; regimeConf: number; trend: 1 | -1; anchor: number;
+  liveSym: string | null; liveRef: number | null; liveRebased: boolean;
+}
+
+export interface FeedState {
+  status: 'LIVE' | 'RECONNECTING' | 'SIM';
+  live: Record<string, number>;
+  lastMsg: number;
+  reconnects: number;
+  uptimeStart: number;
 }
 
 export interface StrategyMetrics {
@@ -115,6 +124,6 @@ export interface AppState {
   riskLocked: boolean; lockReason: string | null; lockTick: number;
   consLosses: number; cooldownLeft: number;
   toasts: Toast[];
-  paused: boolean;
+  feed: FeedState;
   ui: UiState;
 }

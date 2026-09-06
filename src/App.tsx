@@ -89,12 +89,12 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
       { label: 'Force scanner sweep', hint: 'action', icon: 'refresh', run: () => d({ type: 'FORCE_SCAN' }) },
       { label: 'Write rank snapshot', hint: 'action', icon: 'db', run: () => d({ type: 'SNAPSHOT' }) },
       { label: s.riskLocked ? 'Release risk lock' : 'Engage manual risk lock', hint: 'action', icon: s.riskLocked ? 'unlock' : 'lock', run: () => d({ type: 'SET_LOCK', on: !s.riskLocked }) },
-      { label: s.paused ? 'Resume engine stream' : 'Pause engine stream', hint: 'action', icon: s.paused ? 'play' : 'pause', run: () => d({ type: 'TOGGLE_PAUSE' }) },
+      { label: 'Re-sync market feed now', hint: 'action', icon: 'refresh', run: () => d({ type: 'FEED_RECONNECT' }) },
       { label: 'Export trades CSV', hint: 'action', icon: 'download', run: () => { const b = new Blob([exportCsv(s)], { type: 'text/csv' }); const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = 'jarvis-omega-trades.csv'; a.click(); URL.revokeObjectURL(u); } },
       { label: `Switch to ${s.settings.mode === 'PAPER' ? 'LIVE' : 'PAPER'} mode`, hint: 'action', icon: 'gear', run: () => d({ type: 'NAV', view: 'settings' }) },
     ];
     return [...nav, ...acts].filter((x) => x.label.toLowerCase().includes(q.toLowerCase()));
-  }, [q, s.riskLocked, s.paused, s.settings.mode, d, s]);
+  }, [q, s.riskLocked, s.settings.mode, d, s]);
 
   useEffect(() => {
     if (!open) return;
@@ -153,6 +153,11 @@ function Shell() {
 
   const dayPnl = s.realizedToday + s.open.reduce((a, t) => a + t.uPnl, 0);
   const latency = 17 + ((s.t * 7) % 13);
+  const upMs = Math.max(0, Date.now() - s.feed.uptimeStart);
+  const upH = Math.floor(upMs / 3600000), upM = Math.floor((upMs % 3600000) / 60000), upS = Math.floor((upMs % 60000) / 1000);
+  const upStr = `${String(upH).padStart(2, '0')}:${String(upM).padStart(2, '0')}:${String(upS).padStart(2, '0')}`;
+  const feedTone = s.feed.status === 'LIVE' ? 'up' : s.feed.status === 'RECONNECTING' ? 'warn' : 'dim';
+  const feedLabel = s.feed.status === 'LIVE' ? 'FEED LIVE' : s.feed.status === 'RECONNECTING' ? 'RE-SYNCING' : 'SIM FALLBACK';
 
   return (
     <div className="min-h-screen flex">
@@ -161,7 +166,7 @@ function Shell() {
         <div className="px-4 py-4 border-b border-line/70 flex items-center gap-2.5 max-lg:px-3 max-lg:justify-center">
           <div className="w-8 h-8 rounded-[5px] border border-acc/60 flex items-center justify-center relative shrink-0" style={{ boxShadow: '0 0 14px rgba(79,217,232,.25) inset' }}>
             <I n="cpu" s={16} c="text-acc" />
-            <span className="absolute -top-[3px] -right-[3px]"><Dot tone={s.paused ? 'warn' : 'up'} pulse /></span>
+            <span className="absolute -top-[3px] -right-[3px]"><Dot tone={s.feed.status === 'LIVE' ? 'up' : s.feed.status === 'RECONNECTING' ? 'warn' : 'dim'} pulse /></span>
           </div>
           <div className="max-lg:hidden">
             <div className="font-disp font-bold text-[13px] tracking-[0.2em] text-ink leading-none">JARVIS</div>
@@ -214,6 +219,12 @@ function Shell() {
                 <span className="font-disp text-[9px] font-bold tracking-[0.14em] text-down">RISK LOCK</span>
               </button>
             )}
+            <button onClick={() => d({ type: 'FEED_RECONNECT' })} title="Market data link — click to force re-sync"
+              className={`flex items-center gap-2 border rounded-[4px] px-2.5 py-1 transition-colors border-line hover:border-line2`}>
+              <Dot tone={feedTone} pulse />
+              <span className={`font-disp text-[9px] font-bold tracking-[0.14em] ${s.feed.status === 'LIVE' ? 'text-up' : s.feed.status === 'RECONNECTING' ? 'text-warn' : 'text-faint'}`}>{feedLabel}</span>
+              <span className="num text-[9px] text-faint hidden xl:inline" title="Engine uptime">{upStr}</span>
+            </button>
             <Clock />
             <button onClick={() => (s.settings.mode === 'PAPER' ? (setTyped(''), setLiveModal(true)) : d({ type: 'SET_MODE', mode: 'PAPER' }))}
               className={`border rounded-[4px] px-2.5 py-1 font-disp text-[9.5px] font-bold tracking-[0.16em] transition-all ${s.settings.mode === 'LIVE' ? 'border-down/60 text-down bg-down/8' : 'border-acc/50 text-acc bg-acc/6 hover:bg-acc/12'}`}
@@ -247,10 +258,11 @@ function Shell() {
 
         {/* status footer */}
         <footer className="border-t border-line/70 bg-bg1/70 px-4 py-2 flex items-center gap-4 flex-wrap text-[9.5px] num text-faint sticky bottom-0 z-40 backdrop-blur-sm">
-          <span className="flex items-center gap-1.5"><Dot tone={s.paused ? 'warn' : 'up'} pulse />{s.paused ? 'STREAM PAUSED' : 'STREAM LIVE'}</span>
+          <span className="flex items-center gap-1.5"><Dot tone={feedTone} pulse />{feedLabel} · {s.feed.status === 'LIVE' ? 'binance ws' : 'auto-recover'}</span>
+          <span>uptime {upStr}</span>
           <span>tick #{s.t}</span>
-          <span>feed {latency}ms</span>
-          <span>symbols {s.symbols.length}</span>
+          <span>feed {s.feed.status === 'LIVE' ? `${latency}ms` : 're-routing'}</span>
+          <span>reconnects {s.feed.reconnects}</span>
           <span>open {s.open.length}/{s.settings.maxOpen}</span>
           <span className={dayPnl >= 0 ? 'text-up' : 'text-down'}>session {sgnMoney(dayPnl)}</span>
           <span className="ml-auto hidden md:inline text-faint/80">research prototype · simulated data · not financial advice</span>

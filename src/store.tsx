@@ -2,115 +2,233 @@ import { createContext, useContext, useEffect, useReducer, useRef } from 'react'
 import type { Dispatch, ReactNode } from 'react';
 import type { AppState, Dir, Settings, Toast } from './engine/types';
 import {
-  approveRotation, approveRule, closeManual, exportCsv, forceScan, LS_KEY, manualOrder,
+  approveRotation, approveRule, closeManual, forceScan, LS_KEY, manualOrder,
   rejectRotation, rejectRule, seedState, setLock, snapshotNow, step,
 } from './engine/sim';
 
 export type Action =
   | { type: 'TICK' }
+  | { type: 'FEED_STATUS'; status: AppState['feed']['status'] }
+  | { type: 'FEED_RECONNECT' }
   | { type: 'NAV'; view?: string; sym?: string }
-  | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
-  | { type: 'SET_MODE'; mode: 'PAPER' | 'LIVE' }
   | { type: 'APPROVE_ROTATION' }
   | { type: 'REJECT_ROTATION'; why: string }
   | { type: 'APPROVE_RULE'; id: string }
   | { type: 'REJECT_RULE'; id: string }
-  | { type: 'FORCE_SCAN' }
-  | { type: 'SNAPSHOT' }
+  | { type: 'SET_SETTINGS'; patch: Partial<Settings> }
+  | { type: 'SET_MODE'; mode: Settings['mode'] }
   | { type: 'SET_LOCK'; on: boolean }
+  | { type: 'SNAPSHOT' }
+  | { type: 'FORCE_SCAN' }
   | { type: 'MANUAL_ORDER'; sym: string; dir: Dir }
   | { type: 'CLOSE_TRADE'; id: string }
-  | { type: 'TOGGLE_PAUSE' }
-  | { type: 'CLEAR_ACTIVITY' }
   | { type: 'DISMISS_TOAST'; id: string }
-  | { type: 'TOAST'; toast: Toast }
-  | { type: 'RESET' };
+  | { type: 'RESET' }
+  | { type: 'TOAST'; toast: Toast };
 
-const aid = () => `a-${Math.random().toString(36).slice(2, 9)}`;
-const clone = (s: AppState, fn: (c: AppState) => void): AppState => {
+const act = (level: 'info' | 'ok' | 'warn' | 'crit', text: string, module: string) => ({
+  id: Math.random().toString(36).slice(2, 9), time: Date.now(), level, text, module,
+});
+
+const clone = (s: AppState, mutate: (c: AppState) => void): AppState => {
   const c = structuredClone(s);
-  fn(c);
+  mutate(c);
   return c;
 };
-const act = (level: 'info' | 'ok' | 'warn' | 'crit', text: string, module: string) =>
-  ({ id: aid(), time: Date.now(), level, text, module });
+
+function loadSettings(): Partial<Settings> | undefined {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return undefined;
+    const p = JSON.parse(raw);
+    return p && typeof p === 'object' ? (p as Partial<Settings>) : undefined;
+  } catch { return undefined; }
+}
 
 function reducer(s: AppState, a: Action): AppState {
   switch (a.type) {
-    case 'TICK':
-      return s.paused ? s : step(s);
-    case 'NAV':
-      return { ...s, ui: { view: a.view ?? s.ui.view, termSym: a.sym ?? s.ui.termSym } };
-    case 'SET_SETTINGS':
-      return clone(s, (c) => { c.settings = { ...c.settings, ...a.patch }; });
-    case 'SET_MODE':
-      return clone(s, (c) => {
-        c.settings.mode = a.mode;
-        c.activity.unshift(act(a.mode === 'LIVE' ? 'crit' : 'ok',
-          a.mode === 'LIVE' ? 'MODE → LIVE armed. Execution gates unchanged; fills remain simulated in this prototype.' : 'MODE → PAPER. All execution routed to simulator.', 'EXECUTION'));
-        c.toasts.push({ id: aid(), level: a.mode === 'LIVE' ? 'warn' : 'ok', text: a.mode === 'LIVE' ? 'LIVE mode armed — handle with care' : 'Back in PAPER mode' });
+    case 'TICK': {
+      // 24/7 — the market never pauses; latest live quotes are absorbed on every beat
+      const c = clone(s, (cc) => {
+        cc.feed.live = { ...feedCtl.live };
+        cc.feed.lastMsg = feedCtl.lastMsg;
       });
-    case 'APPROVE_ROTATION': return clone(s, approveRotation);
+      return step(c);
+    }
+    case 'FEED_STATUS':
+      return clone(s, (c) => {
+        if (c.feed.status === a.status) return;
+        c.feed.status = a.status;
+        if (a.status === 'LIVE') {
+          c.activity.unshift(act('ok', 'Live market feed connected — BTC & ETH streaming (Binance WS)', 'FEED'));
+          c.toasts.push({ id: Math.random().toString(36).slice(2, 8), level: 'ok', text: 'Live market feed connected' });
+        } else if (a.status === 'RECONNECTING') {
+          c.feed.reconnects += 1;
+          c.activity.unshift(act('warn', `Feed link down — auto-reconnect #${c.feed.reconnects} armed, sim fallback engaged`, 'FEED'));
+        } else {
+          c.activity.unshift(act('info', 'Feed stale — streaming from SIM fallback until the link restores', 'FEED'));
+        }
+        c.activity = c.activity.slice(0, 48);
+        c.toasts = c.toasts.slice(-4);
+      });
+    case 'FEED_RECONNECT': {
+      reconnectFeed();
+      return clone(s, (c) => c.activity.unshift(act('info', 'Manual feed re-sync requested by operator', 'FEED')));
+    }
+    case 'NAV':
+      return clone(s, (c) => {
+        c.ui.view = a.view ?? c.ui.view;
+        c.ui.termSym = a.sym ?? c.ui.termSym;
+      });
+    case 'APPROVE_ROTATION': return clone(s, (c) => approveRotation(c));
     case 'REJECT_ROTATION': return clone(s, (c) => rejectRotation(c, a.why));
     case 'APPROVE_RULE': return clone(s, (c) => approveRule(c, a.id));
     case 'REJECT_RULE': return clone(s, (c) => rejectRule(c, a.id));
-    case 'FORCE_SCAN': return clone(s, forceScan);
-    case 'SNAPSHOT': return clone(s, snapshotNow);
+    case 'SET_SETTINGS':
+      return clone(s, (c) => { Object.assign(c.settings, a.patch); });
+    case 'SET_MODE':
+      return clone(s, (c) => {
+        c.settings.mode = a.mode;
+        c.activity.unshift(act(a.mode === 'LIVE' ? 'warn' : 'info',
+          a.mode === 'LIVE' ? 'LIVE mode armed by operator — hard gates remain enforced' : 'Back to PAPER mode — simulator routing', 'SYSTEM'));
+        c.toasts.push({ id: Math.random().toString(36).slice(2, 8), level: a.mode === 'LIVE' ? 'warn' : 'info', text: a.mode === 'LIVE' ? 'LIVE mode armed — gates enforced' : 'PAPER mode engaged' });
+      });
     case 'SET_LOCK': return clone(s, (c) => setLock(c, a.on));
+    case 'SNAPSHOT': return clone(s, (c) => snapshotNow(c));
+    case 'FORCE_SCAN': return clone(s, (c) => forceScan(c));
     case 'MANUAL_ORDER': return clone(s, (c) => manualOrder(c, a.sym, a.dir));
     case 'CLOSE_TRADE': return clone(s, (c) => closeManual(c, a.id));
-    case 'TOGGLE_PAUSE':
-      return clone(s, (c) => {
-        c.paused = !c.paused;
-        c.activity.unshift(act('info', c.paused ? 'Engine stream PAUSED by operator' : 'Engine stream RESUMED', 'SYSTEM'));
-      });
-    case 'CLEAR_ACTIVITY':
-      return clone(s, (c) => { c.activity = []; });
     case 'DISMISS_TOAST':
-      return { ...s, toasts: s.toasts.filter((t) => t.id !== a.id) };
-    case 'TOAST':
-      return { ...s, toasts: [...s.toasts, a.toast].slice(-5) };
-    case 'RESET':
+      return clone(s, (c) => { c.toasts = c.toasts.filter((t) => t.id !== a.id); });
+    case 'RESET': {
       try { localStorage.removeItem(LS_KEY); } catch { /* noop */ }
-      return seedState();
-    default:
-      return s;
+      const fresh = seedState(undefined);
+      fresh.activity.unshift(act('info', 'Demo state reseeded — all entities regenerated', 'SYSTEM'));
+      fresh.toasts.push({ id: Math.random().toString(36).slice(2, 8), level: 'info', text: 'Demo state reset' });
+      return fresh;
+    }
+    case 'TOAST':
+      return clone(s, (c) => { c.toasts = [...c.toasts, a.toast].slice(-4); });
+    default: return s;
   }
 }
 
-function init(): AppState {
-  let saved: Partial<Settings> | undefined;
+/* ---------------- live feed controller (module-level, survives re-renders) ---------------- */
+const FEED_URL = 'wss://stream.binance.com:9443/stream?streams=btcusdt@miniTicker/ethusdt@miniTicker';
+const feedCtl: {
+  live: Record<string, number>; lastMsg: number; ws: WebSocket | null;
+  attempt: number; retry: ReturnType<typeof setTimeout> | null; intentional: boolean;
+  dispatch: Dispatch<Action> | null; wasLive: boolean;
+} = { live: {}, lastMsg: 0, ws: null, attempt: 0, retry: null, intentional: false, dispatch: null, wasLive: false };
+
+function connectFeed() {
+  if (feedCtl.intentional) return;
   try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (raw) saved = (JSON.parse(raw) as { settings: Partial<Settings> }).settings;
-  } catch { /* noop */ }
-  return seedState(saved);
+    const ws = new WebSocket(FEED_URL);
+    feedCtl.ws = ws;
+    ws.onopen = () => {
+      feedCtl.attempt = 0;
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data as string);
+        const stream: string = msg.stream ?? '';
+        const c = msg.data?.c;
+        if (typeof c === 'string') {
+          feedCtl.live[stream.split('@')[0]] = parseFloat(c);
+          feedCtl.lastMsg = Date.now();
+          if (!feedCtl.wasLive) {
+            feedCtl.wasLive = true;
+            feedCtl.dispatch?.({ type: 'FEED_STATUS', status: 'LIVE' });
+          }
+        }
+      } catch { /* ignore malformed frames */ }
+    };
+    const down = () => {
+      if (feedCtl.intentional) return;
+      feedCtl.wasLive = false;
+      feedCtl.dispatch?.({ type: 'FEED_STATUS', status: 'RECONNECTING' });
+      const delay = Math.min(15000, 1200 * 2 ** feedCtl.attempt);
+      feedCtl.attempt += 1;
+      if (feedCtl.retry) clearTimeout(feedCtl.retry);
+      feedCtl.retry = setTimeout(connectFeed, delay);
+    };
+    ws.onclose = down;
+    ws.onerror = () => { try { ws.close(); } catch { /* noop */ } };
+  } catch {
+    feedCtl.dispatch?.({ type: 'FEED_STATUS', status: 'RECONNECTING' });
+    if (feedCtl.retry) clearTimeout(feedCtl.retry);
+    feedCtl.retry = setTimeout(connectFeed, 5000);
+  }
 }
 
+export function reconnectFeed() {
+  if (feedCtl.retry) clearTimeout(feedCtl.retry);
+  feedCtl.retry = null;
+  feedCtl.attempt = 0;
+  feedCtl.intentional = false;
+  try { feedCtl.ws?.close(); } catch { /* noop */ }
+  connectFeed();
+}
+
+/* ---------------- context ---------------- */
 const Ctx = createContext<{ s: AppState; d: Dispatch<Action> } | null>(null);
+export const useApp = () => useContext(Ctx)!;
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [s, d] = useReducer(reducer, undefined, init);
-  const pausedRef = useRef(s.paused);
-  pausedRef.current = s.paused;
+  const [s, d] = useReducer(reducer, undefined as unknown as AppState, () => seedState(loadSettings()));
+  const dRef = useRef(d);
+  dRef.current = d;
 
   useEffect(() => {
-    const id = setInterval(() => { if (!pausedRef.current) d({ type: 'TICK' }); }, 1400);
-    return () => clearInterval(id);
+    feedCtl.dispatch = d;
+    connectFeed();
+
+    /* 24/7 clock: drift-compensated with bounded catch-up, so the market
+       fast-forwards through throttled/suspended periods instead of stopping */
+    const TICK_MS = 1400;
+    let last = Date.now();
+    let alive = true;
+    const wake = () => {
+      if (!alive) return;
+      const now = Date.now();
+      let missed = Math.floor((now - last) / TICK_MS);
+      if (missed < 1) return;
+      missed = Math.min(missed, 48);
+      for (let i = 0; i < missed; i++) dRef.current({ type: 'TICK' });
+      last += missed * TICK_MS;
+      if (now - last > TICK_MS) last = now;
+    };
+    const iv = setInterval(wake, 420);
+
+    /* worker heartbeat keeps the clock alive while page timers are throttled */
+    let hb: Worker | null = null;
+    try {
+      hb = new Worker(URL.createObjectURL(new Blob(
+        ['setInterval(function(){postMessage(1)},450)'], { type: 'text/javascript' })));
+      hb.onmessage = wake;
+    } catch { /* worker unavailable — the interval loop still runs */ }
+
+    const onVis = () => { if (!document.hidden) wake(); };
+    const onFocus = () => wake();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      alive = false;
+      clearInterval(iv);
+      hb?.terminate();
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+      feedCtl.intentional = true;
+      try { feedCtl.ws?.close(); } catch { /* noop */ }
+      if (feedCtl.retry) clearTimeout(feedCtl.retry);
+    };
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem(LS_KEY, JSON.stringify({ settings: s.settings })); } catch { /* noop */ }
-    document.documentElement.setAttribute('data-motion', s.settings.motion ? 'on' : 'off');
+    try { localStorage.setItem(LS_KEY, JSON.stringify(s.settings)); } catch { /* noop */ }
   }, [s.settings]);
 
   return <Ctx.Provider value={{ s, d }}>{children}</Ctx.Provider>;
 }
-
-export function useApp() {
-  const v = useContext(Ctx);
-  if (!v) throw new Error('useApp outside provider');
-  return v;
-}
-
-export { exportCsv };

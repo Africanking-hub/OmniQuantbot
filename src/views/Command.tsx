@@ -97,7 +97,7 @@ export default function Command() {
       {/* system pulse */}
       <Reveal className="col-span-12 xl:col-span-4" d={80}>
         <Panel hud className="h-full">
-          <PHead icon="cpu" title="System Pulse — Gated Learning Loop" right={<Dot tone={s.paused ? 'warn' : 'up'} pulse />} />
+          <PHead icon="cpu" title="System Pulse — Gated Learning Loop" right={<Dot tone={s.feed.status === 'LIVE' ? 'up' : s.feed.status === 'RECONNECTING' ? 'warn' : 'dim'} pulse />} />
           <div className="p-4">
             <div className="grid grid-cols-4 gap-1.5">
               {STAGES.map((st, i) => {
@@ -124,10 +124,12 @@ export default function Command() {
               <KV k="Cooldown" v={s.cooldownLeft > 0 ? `${s.cooldownLeft} ticks` : 'clear'} />
               <KV k="News impact" v={`${Math.round(s.newsImpact)}`} />
             </div>
-            <div className="mt-3 flex gap-2">
-              <Btn tone={s.paused ? 'ok' : 'ghost'} onClick={() => d({ type: 'TOGGLE_PAUSE' })}>
-                <I n={s.paused ? 'play' : 'pause'} s={11} /> {s.paused ? 'Resume' : 'Pause'} stream
-              </Btn>
+            <div className="mt-3 flex gap-2 flex-wrap">
+              <span className={`inline-flex items-center gap-1.5 border rounded-[4px] px-2.5 py-1.5 font-disp text-[10px] uppercase tracking-[0.1em] ${s.feed.status === 'LIVE' ? 'border-up/40 text-up bg-up/8' : s.feed.status === 'RECONNECTING' ? 'border-warn/40 text-warn bg-warn/8' : 'border-line2 text-faint bg-panel2/60'}`}>
+                <Dot tone={s.feed.status === 'LIVE' ? 'up' : s.feed.status === 'RECONNECTING' ? 'warn' : 'dim'} pulse />
+                {s.feed.status === 'LIVE' ? '24/7 · live feed' : s.feed.status === 'RECONNECTING' ? '24/7 · re-linking' : '24/7 · sim fallback'}
+              </span>
+              <Btn onClick={() => d({ type: 'FEED_RECONNECT' })}><I n="refresh" s={11} /> Re-sync feed</Btn>
               <Btn onClick={() => d({ type: 'NAV', view: 'learning' })}><I n="loop" s={11} /> Learning loop</Btn>
             </div>
           </div>

@@ -61,6 +61,9 @@ const SYMDEF = [
 ];
 export const symDp = (sym: string) => SYMDEF.find((d) => d.sym === sym)?.dp ?? 2;
 
+/* live market mapping (Binance combined stream, keyless public WS) */
+const LIVE_MAP: Record<string, string> = { BTCUSD: 'btcusdt', ETHUSD: 'ethusdt' };
+
 function seedCandles(base: number, atr: number): Candle[] {
   const out: Candle[] = [];
   let p = base * (1 - rnd(0.004, 0.012));
@@ -90,6 +93,7 @@ function seedSymbols(): SymbolState[] {
       dayOpen: price * (1 + rnd(-0.004, 0.004)), spread: d.spread, atr: d.atr,
       candles, regime: regimes[i % regimes.length], regimeConf: rnd(58, 92),
       trend: Math.random() < 0.5 ? 1 : -1, anchor: price,
+      liveSym: LIVE_MAP[d.sym] ?? null, liveRef: null, liveRebased: false,
     };
   });
 }
@@ -430,7 +434,8 @@ export function seedState(settings?: Partial<Settings>): AppState {
     settings: set,
     riskLocked: false, lockReason: null, lockTick: 0,
     consLosses: 0, cooldownLeft: 0,
-    toasts: [], paused: false,
+    toasts: [],
+    feed: { status: 'SIM', live: {}, lastMsg: 0, reconnects: 0, uptimeStart: Date.now() },
     ui: { view: 'command', termSym: 'XAUUSD' },
   };
 }
@@ -477,25 +482,85 @@ function seedSignals(): SignalRecord[] {
 }
 
 /* ---------------- tick ---------------- */
+/* ---------------- live market feed ---------------- */
+function applyLiveFeed(s: AppState, A: ActivityItem[]): Set<string> {
+  const updated = new Set<string>();
+  const fresh = Date.now() - s.feed.lastMsg < 12000;
+  if (!fresh) {
+    if (s.feed.status === 'LIVE' && s.feed.lastMsg > 0) {
+      s.feed.status = 'SIM';
+      A.push(mkAct('warn', 'Live feed stale — SIM fallback engaged while link re-establishes', 'FEED'));
+    }
+    return updated;
+  }
+  for (const z of s.symbols) {
+    if (!z.liveSym) continue;
+    const lp = s.feed.live[z.liveSym];
+    if (!lp || lp <= 0) continue;
+
+    const rebase = (k: number, note: string) => {
+      for (const c of z.candles) { c.o *= k; c.h *= k; c.l *= k; c.c *= k; }
+      z.dayOpen *= k; z.anchor *= k; z.atr *= k; z.spread *= k; z.price *= k; z.prev *= k;
+      for (const t of s.open) if (t.sym === z.sym) {
+        t.entry *= k; t.sl *= k; t.slInit *= k;
+        t.tp = [t.tp[0] * k, t.tp[1] * k, t.tp[2] * k];
+      }
+      A.push(mkAct('ok', note, 'FEED'));
+    };
+
+    if (z.liveRef === null) {
+      const k = lp / z.price;
+      if (Math.abs(k - 1) > 0.002) rebase(k, `${z.sym} locked to live market level ${num(lp, z.dp)}`);
+      else A.push(mkAct('info', `${z.sym} tracking live feed`, 'FEED'));
+      z.liveRef = lp; z.liveRebased = true;
+      updated.add(z.sym);
+      continue;
+    }
+    const r = lp / z.liveRef;
+    z.liveRef = lp;
+    if (Math.abs(r - 1) > 0.06) {
+      rebase(r, `${z.sym} re-synced to live level ${num(lp, z.dp)} after gap`);
+      updated.add(z.sym);
+      continue;
+    }
+    if (Math.abs(r - 1) < 1e-9) continue;
+    const rr = Math.max(0.985, Math.min(1.015, r));
+    const np = z.price * rr;
+    const last = z.candles[z.candles.length - 1];
+    last.c = np; last.h = Math.max(last.h, np); last.l = Math.min(last.l, np);
+    last.v += rnd(4, 40);
+    z.prev = z.price; z.price = np;
+    const recent = z.candles.slice(-14);
+    const avg = recent.reduce((a, c) => a + (c.h - c.l), 0) / recent.length;
+    z.atr = z.atr * 0.97 + avg * 0.03;
+    updated.add(z.sym);
+  }
+  return updated;
+}
+
 export function step(prev: AppState): AppState {
   const s = structuredClone(prev);
   s.t += 1;
   const A: ActivityItem[] = [];
   const memAdd: WorkingMem[] = [];
   const set = s.settings;
+  const liveDriven = applyLiveFeed(s, A);
 
-  /* market */
+  /* market — live-fed symbols skip the synthetic walk; real ticks lead */
   for (const z of s.symbols) {
-    const volMul = z.regime === 'HIGH_VOL' ? 2.3 : z.regime === 'EXPANSION' ? 1.65 : z.regime === 'UNCLEAR' ? 0.55 : 1;
-    const drift = z.regime === 'TRENDING' ? z.trend * z.atr * 0.1 : z.regime === 'EXPANSION' ? z.trend * z.atr * 0.16 : 0;
-    const revert = z.regime === 'RANGING' ? (z.anchor - z.price) * 0.05 : 0;
-    const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * z.atr * 2.4 : 0;
-    z.prev = z.price;
-    z.price = Math.max(z.price + drift + revert + (Math.random() - 0.5) * z.atr * 0.5 * volMul + shock, z.dayOpen * 0.9);
-    const last = z.candles[z.candles.length - 1];
-    last.c = z.price; last.h = Math.max(last.h, z.price); last.l = Math.min(last.l, z.price);
-    last.v += rnd(4, 44);
+    if (!liveDriven.has(z.sym)) {
+      const volMul = z.regime === 'HIGH_VOL' ? 2.3 : z.regime === 'EXPANSION' ? 1.65 : z.regime === 'UNCLEAR' ? 0.55 : 1;
+      const drift = z.regime === 'TRENDING' ? z.trend * z.atr * 0.1 : z.regime === 'EXPANSION' ? z.trend * z.atr * 0.16 : 0;
+      const revert = z.regime === 'RANGING' ? (z.anchor - z.price) * 0.05 : 0;
+      const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * z.atr * 2.4 : 0;
+      z.prev = z.price;
+      z.price = Math.max(z.price + drift + revert + (Math.random() - 0.5) * z.atr * 0.5 * volMul + shock, z.dayOpen * 0.9);
+      const last = z.candles[z.candles.length - 1];
+      last.c = z.price; last.h = Math.max(last.h, z.price); last.l = Math.min(last.l, z.price);
+      last.v += rnd(4, 44);
+    }
     if (s.t % 12 === 0) {
+      const last = z.candles[z.candles.length - 1];
       z.candles.push({ t: last.t + 900_000, o: z.price, h: z.price, l: z.price, c: z.price, v: rnd(40, 160) });
       if (z.candles.length > 185) z.candles.shift();
       const trs = z.candles.slice(-15);

@@ -60,6 +60,12 @@ export default function Terminal() {
           <Panel corners hud>
             <PHead icon="candle" title={`${sym.sym} · ${sym.name} · ${sym.cls}`} right={
               <div className="flex items-center gap-2">
+                {sym.liveSym && (
+                  <Badge tone={s.feed.status === 'LIVE' ? 'up' : 'dim'}>
+                    <Dot tone={s.feed.status === 'LIVE' ? 'up' : 'dim'} pulse />
+                    {s.feed.status === 'LIVE' ? 'LIVE DATA' : 'SIM FEED'}
+                  </Badge>
+                )}
                 <Badge tone={regimeTone[sym.regime]}>{sym.regime.replace('_', ' ')}</Badge>
                 <div className="flex border border-line rounded-[4px] overflow-hidden">
                   {[{ k: 1, l: 'M15' }, { k: 4, l: 'H1' }, { k: 16, l: 'H4' }].map((t) => (

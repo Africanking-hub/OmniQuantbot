@@ -5,7 +5,7 @@ import { Badge, Btn, I, Modal, PHead, Panel, Reveal, Toggle } from '../component
 
 /* ================= ARCHITECTURE ================= */
 const NODES: { id: string; x: number; y: number; w: number; label: string; sub: string; layer: string }[] = [
-  { id: 'md', x: 15, y: 52, w: 172, label: 'MARKET DATA', sub: 'FX · crypto · indices · vol · calendar', layer: 'SENSE' },
+  { id: 'md', x: 15, y: 52, w: 172, label: 'MARKET DATA', sub: 'live crypto WS · FX · indices · calendar', layer: 'SENSE' },
   { id: 'scan', x: 15, y: 142, w: 172, label: 'MARKET SCANNER', sub: 'breakouts · sweeps · setups 24/7', layer: 'SENSE' },
   { id: 'news', x: 15, y: 232, w: 172, label: 'NEWS & SENTIMENT', sub: 'events · fear/greed · impact score', layer: 'SENSE' },
   { id: 'pa', x: 15, y: 322, w: 172, label: 'PRICE ACTION INTEL', sub: 'BOS · CHoCH · OB · FVG · liquidity', layer: 'SENSE' },
@@ -70,7 +70,7 @@ export function ArchitectureView() {
                 return <path key={i} d={d} fill="none" stroke={gated ? '#f2b54a' : '#4fd9e8'} strokeWidth="1.1" opacity={gated ? 0.55 : 0.4} className="flow-line" />;
               })}
               {NODES.map((n) => {
-                const active = (n.id === 'scan' || n.id === 'exec' || n.id === 'mem') && !s.paused;
+                const active = (n.id === 'scan' || n.id === 'exec' || n.id === 'mem') && s.feed.status !== 'SIM';
                 return (
                   <g key={n.id}>
                     <rect x={n.x} y={n.y} width={n.w} height={54} rx="4" fill="#0c1421" stroke={active ? '#4fd9e8' : '#28395c'} strokeWidth="1" opacity="1" />
