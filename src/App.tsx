@@ -11,10 +11,11 @@ import Backtest from './views/Backtest';
 import { MemoryView, RiskView } from './views/RiskMemory';
 import { ExecutionView, LearningView } from './views/LearningExec';
 import { ArchitectureView, SettingsView } from './views/ArchSettings';
+import Analysts from './views/Analysts';
 
 const NAV: { group: string; items: { k: string; label: string; icon: string }[] }[] = [
   { group: 'Operate', items: [{ k: 'command', label: 'Command Center', icon: 'grid' }, { k: 'terminal', label: 'Terminal', icon: 'candle' }, { k: 'execution', label: 'Execution', icon: 'bolt' }] },
-  { group: 'Analyze', items: [{ k: 'scanner', label: 'Scanner', icon: 'radar' }, { k: 'brain', label: 'Brain', icon: 'brain' }, { k: 'backtest', label: 'Backtest Lab', icon: 'flask' }] },
+  { group: 'Analyze', items: [{ k: 'scanner', label: 'Scanner', icon: 'radar' }, { k: 'brain', label: 'Brain', icon: 'brain' }, { k: 'backtest', label: 'Backtest Lab', icon: 'flask' }, { k: 'analysts', label: 'Analyst Desk', icon: 'cpu' }] },
   { group: 'Govern', items: [{ k: 'arena', label: 'Strategy Arena', icon: 'trophy' }, { k: 'risk', label: 'Risk Engine', icon: 'shield' }, { k: 'memory', label: 'Memory', icon: 'db' }, { k: 'learning', label: 'Learning Loop', icon: 'loop' }] },
   { group: 'System', items: [{ k: 'architecture', label: 'Architecture', icon: 'map' }, { k: 'settings', label: 'Settings', icon: 'gear' }] },
 ];
@@ -23,6 +24,7 @@ const TITLES: Record<string, string> = {
   command: 'Command Center', terminal: 'Terminal', execution: 'Execution Desk', scanner: 'Market Scanner',
   brain: 'Decision Brain', backtest: 'Backtest Lab', arena: 'Strategy Arena', risk: 'Risk Engine',
   memory: 'Memory Vault', learning: 'Learning Loop', architecture: 'Architecture', settings: 'Settings',
+  analysts: 'Institutional Analyst Desk',
 };
 
 function Clock() {
@@ -310,6 +312,7 @@ function Shell() {
             {view === 'scanner' && <ScannerView />}
             {view === 'brain' && <BrainView />}
             {view === 'backtest' && <Backtest />}
+            {view === 'analysts' && <Analysts />}
             {view === 'arena' && <Arena />}
             {view === 'risk' && <RiskView />}
             {view === 'memory' && <MemoryView />}

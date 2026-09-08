@@ -2,6 +2,7 @@ import type {
   ActivityItem, AppState, Candle, Dir, Insight, NewsItem, ProceduralRule, RankSnapshot,
   Regime, RotationEvent, ScanRow, Settings, SignalRecord, Strategy, SymbolState, Toast, Trade, WorkingMem,
 } from './types';
+import { updateAnalysts } from './analysts';
 
 export const SCORING_VERSION = 'sc-2.4.1';
 export const WEIGHTS: Record<string, number> = { profit_factor: 0.22, expectancy_R: 0.2, sharpe: 0.16, wf_stability: 0.14, sample: 0.1, paper: 0.08, dd_penalty: 0.12, oos_penalty: 0.1 };
@@ -573,6 +574,22 @@ export function seedState(settings?: Partial<Settings>): AppState {
     benchHist: Array.from({ length: 40 }, (_, i) => +(25000 * (1 + Math.sin(i / 9) * 0.004 + rnd(-0.002, 0.002))).toFixed(2)),
     feed: { status: 'SIM', live: {}, lastMsg: 0, reconnects: 0, uptimeStart: Date.now() },
     ui: { view: 'command', termSym: 'XAUUSD' },
+    
+    // Initialize analyst modules
+    fundamentals: [],
+    stressTests: [],
+    portfolio: {
+      totalExposure: 0,
+      netExposure: 0,
+      grossExposure: 0,
+      var95: 0,
+      var99: 0,
+      cvar95: 0,
+      correlation: [],
+      concentration: 0
+    },
+    redFlags: [],
+    analystReports: [],
   };
 }
 
@@ -1060,6 +1077,12 @@ export function step(prev: AppState): AppState {
     }
   }
   s.activity = [...A.reverse(), ...s.activity].slice(0, 70);
+  
+  // Update analyst modules every 5 ticks
+  if (s.t % 5 === 0) {
+    updateAnalysts(s);
+  }
+  
   return s;
 }
 

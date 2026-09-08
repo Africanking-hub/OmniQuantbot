@@ -99,6 +99,56 @@ export interface ActivityItem {
   text: string; module: string;
 }
 
+export interface FundamentalData {
+  sym: string;
+  gdpGrowth: number;
+  inflation: number;
+  interestRate: number;
+  unemployment: number;
+  tradeBalance: number;
+  centralBank: string;
+  policy: 'HAWKISH' | 'DOVISH' | 'NEUTRAL';
+  score: number;
+}
+
+export interface StressTestResult {
+  scenario: string;
+  impact: number;
+  probability: number;
+  maxDrawdown: number;
+  recoveryDays: number;
+}
+
+export interface PortfolioMetrics {
+  totalExposure: number;
+  netExposure: number;
+  grossExposure: number;
+  var95: number;
+  var99: number;
+  cvar95: number;
+  correlation: number[][];
+  concentration: number;
+}
+
+export interface RedFlag {
+  id: string;
+  time: number;
+  severity: 'LOW' | 'MED' | 'HIGH' | 'CRITICAL';
+  category: string;
+  message: string;
+  affectedSymbols: string[];
+}
+
+export interface AnalystReport {
+  id: string;
+  time: number;
+  analyst: string;
+  verdict: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  confidence: number;
+  keyPoints: string[];
+  risks: string[];
+}
+
 export interface Toast { id: string; level: 'info' | 'ok' | 'warn' | 'crit'; text: string }
 
 export interface ScanRow {
@@ -139,4 +189,11 @@ export interface AppState {
   toasts: Toast[]; notifs: Notif[]; benchHist: number[];
   feed: FeedState;
   ui: UiState;
+  
+  // Analyst modules
+  fundamentals: FundamentalData[];
+  stressTests: StressTestResult[];
+  portfolio: PortfolioMetrics;
+  redFlags: RedFlag[];
+  analystReports: AnalystReport[];
 }
