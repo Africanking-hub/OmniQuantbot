@@ -49,6 +49,20 @@ export function RiskView() {
             <Arc v={exposure} max={expCap} size={130} tone="acc" label="Open Exposure" sub={`${money(exposure, 0)} / ${money(expCap, 0)}`} />
             <Arc v={s.open.length} max={s.settings.maxOpen} size={130} tone="info" label="Position Slots" sub={`${s.open.length} of ${s.settings.maxOpen}`} />
           </div>
+
+          {/* burn-rate sparkline */}
+          <div className="px-4 pb-3">
+            <div className="label !text-[8.5px] mb-1.5">Loss budget burn rate — session</div>
+            <div className="border border-line/70 rounded-[4px] p-2.5 bg-panel2/30">
+              <Spark points={s.lossHist.slice(-60)} w={280} h={48} tone={s.realizedToday >= 0 ? 'up' : 'down'} />
+              <div className="flex justify-between mt-1.5 num text-[9px] text-faint">
+                <span>{money(Math.min(...s.lossHist.slice(-60)), 0)}</span>
+                <span className={s.realizedToday >= 0 ? 'text-up' : 'text-down'}>{sgnMoney(s.realizedToday)}</span>
+                <span>{money(Math.max(...s.lossHist.slice(-60)), 0)}</span>
+              </div>
+            </div>
+          </div>
+
           <div className="px-4 pb-4 grid grid-cols-3 gap-3 text-center">
             <div className="border border-line/70 rounded-[4px] py-2.5">
               <div className={`num text-[16px] font-semibold ${dd > 4 ? 'text-down' : 'text-ink'}`}>{dd.toFixed(1)}%</div>
@@ -63,6 +77,67 @@ export function RiskView() {
               <div className="label !text-[8px]">revenge cooldown</div>
             </div>
           </div>
+
+          {/* exposure breakdown */}
+          {s.open.length > 0 && (
+            <div className="px-4 pb-3">
+              <div className="label !text-[8.5px] mb-1.5">Exposure by symbol</div>
+              <div className="space-y-1.5">
+                {s.open.map((t) => {
+                  const sym = s.symbols.find((x) => x.sym === t.sym);
+                  const pct = (t.risk / expCap) * 100;
+                  return (
+                    <div key={t.id} className="flex items-center gap-2.5">
+                      <span className="num text-[10px] text-ink w-14 font-semibold">{t.sym}</span>
+                      <Badge tone={t.dir === 'LONG' ? 'up' : 'down'}>{t.dir}</Badge>
+                      <div className="flex-1">
+                        <Bar v={pct} max={100} tone={pct > 60 ? 'down' : pct > 30 ? 'warn' : 'acc'} h={4} />
+                      </div>
+                      <span className="num text-[9px] text-faint w-16 text-right">{money(t.risk, 0)} ({pct.toFixed(0)}%)</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* slot chips */}
+          <div className="px-4 pb-3">
+            <div className="label !text-[8.5px] mb-1.5">Position slots</div>
+            <div className="flex gap-1.5">
+              {Array.from({ length: s.settings.maxOpen }).map((_, i) => {
+                const t = s.open[i];
+                return (
+                  <div key={i} className={`flex-1 border rounded-[4px] px-2.5 py-2 text-center ${t ? 'border-acc/50 bg-acc/8' : 'border-line/70 bg-panel2/30'}`}>
+                    {t ? (
+                      <>
+                        <div className="num text-[10px] text-ink font-semibold">{t.sym}</div>
+                        <div className="num text-[8px] text-faint mt-0.5">{t.strategyFullId.split('@')[0]}</div>
+                      </>
+                    ) : (
+                      <div className="num text-[10px] text-faint">empty</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* recent results */}
+          <div className="px-4 pb-3">
+            <div className="label !text-[8.5px] mb-1.5">Recent results — last 10 trades</div>
+            <div className="flex gap-1 flex-wrap">
+              {s.closed.slice(0, 10).map((t) => (
+                <div key={t.id} className={`w-6 h-6 rounded-[3px] flex items-center justify-center num text-[9px] font-semibold ${t.pnl && t.pnl >= 0 ? 'bg-up/20 text-up border border-up/40' : 'bg-down/20 text-down border border-down/40'}`}>
+                  {t.pnl && t.pnl >= 0 ? '✓' : '✗'}
+                </div>
+              ))}
+              {s.closed.length < 10 && Array.from({ length: 10 - s.closed.length }).map((_, i) => (
+                <div key={`empty-${i}`} className="w-6 h-6 rounded-[3px] border border-line/40 bg-panel2/20" />
+              ))}
+            </div>
+          </div>
+
           <div className={`mx-4 mb-4 border rounded-[4px] px-3.5 py-3 flex items-center gap-3 ${s.riskLocked ? 'border-down/50 bg-down/6' : 'border-line/70 bg-panel2/40'}`}>
             <span className={s.riskLocked ? 'text-down' : 'text-up'}><I n={s.riskLocked ? 'lock' : 'unlock'} s={18} /></span>
             <div className="flex-1">

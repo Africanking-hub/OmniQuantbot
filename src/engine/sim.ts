@@ -511,12 +511,13 @@ export function seedState(settings?: Partial<Settings>): AppState {
     mkOpen('NAS100', 'fvg-continuation', 'SHORT', -0.3),
   ];
 
-  /* mid-session state: the loss budget is partly spent, the burn path is real */
-  const realizedToday = -142.5 + open.reduce((a, t) => a + t.locked, 0);
+  /* mid-session state: positive P&L with some drawdown, realistic burn path */
+  const realizedToday = 284.6 + open.reduce((a, t) => a + t.locked, 0);
   const lossHist: number[] = [];
-  let burn = -18;
+  let burn = 0;
   for (let i = 0; i < 90; i++) {
-    burn = Math.min(0, burn - (Math.random() < 0.3 ? rnd(0.5, 4.2) : rnd(-1.6, 0.4)));
+    const change = Math.random() < 0.4 ? -rnd(8, 45) : rnd(12, 68);
+    burn += change;
     lossHist.push(+burn.toFixed(2));
   }
   lossHist.push(+realizedToday.toFixed(2));
