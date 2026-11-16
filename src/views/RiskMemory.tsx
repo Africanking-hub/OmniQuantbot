@@ -50,6 +50,93 @@ export function RiskView() {
             <Arc v={s.open.length} max={s.settings.maxOpen} size={130} tone="info" label="Position Slots" sub={`${s.open.length} of ${s.settings.maxOpen}`} />
           </div>
 
+          {/* live market data feed status */}
+          <div className="px-4 pb-3">
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="label !text-[8.5px]">Live Market Data Feed</div>
+              <div className="flex items-center gap-1.5">
+                <Dot tone={s.feed.status === 'LIVE' ? 'up' : s.feed.status === 'RECONNECTING' ? 'warn' : 'dim'} pulse />
+                <span className={`num text-[9px] font-semibold ${s.feed.status === 'LIVE' ? 'text-up' : s.feed.status === 'RECONNECTING' ? 'text-warn' : 'text-faint'}`}>
+                  {s.feed.status === 'LIVE' ? 'CONNECTED' : s.feed.status === 'RECONNECTING' ? 'RECONNECTING' : 'SIMULATED'}
+                </span>
+              </div>
+            </div>
+            <div className="border border-line/70 rounded-[4px] p-2.5 bg-panel2/30">
+              <div className="grid grid-cols-2 gap-2">
+                {s.symbols.filter(sym => sym.liveSym).map(sym => {
+                  const change = ((sym.price - sym.dayOpen) / sym.dayOpen) * 100;
+                  return (
+                    <div key={sym.sym} className="flex items-center justify-between">
+                      <span className="num text-[10px] text-ink font-semibold">{sym.sym}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="num text-[9px] text-dim">{num(sym.price, sym.dp)}</span>
+                        <span className={`num text-[8px] ${change >= 0 ? 'text-up' : 'text-down'}`}>
+                          {change >= 0 ? '+' : ''}{change.toFixed(2)}%
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+                {s.symbols.filter(sym => !sym.liveSym).slice(0, 4).map(sym => {
+                  const change = ((sym.price - sym.dayOpen) / sym.dayOpen) * 100;
+                  return (
+                    <div key={sym.sym} className="flex items-center justify-between opacity-60">
+                      <span className="num text-[10px] text-faint">{sym.sym}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="num text-[9px] text-faint">{num(sym.price, sym.dp)}</span>
+                        <span className={`num text-[8px] ${change >= 0 ? 'text-up' : 'text-down'}`}>
+                          {change >= 0 ? '+' : ''}{change.toFixed(2)}%
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-2 pt-2 border-t border-line/50">
+                <div className="flex items-center justify-between">
+                  <span className="num text-[8px] text-faint">Feed uptime</span>
+                  <span className="num text-[8px] text-dim">{Math.floor((Date.now() - s.feed.uptimeStart) / 1000)}s</span>
+                </div>
+                <div className="flex items-center justify-between mt-0.5">
+                  <span className="num text-[8px] text-faint">Reconnects</span>
+                  <span className="num text-[8px] text-dim">{s.feed.reconnects}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* real-time position P&L impact */}
+          {s.open.length > 0 && (
+            <div className="px-4 pb-3">
+              <div className="label !text-[8.5px] mb-1.5">Live Mark-to-Market Impact</div>
+              <div className="space-y-1.5">
+                {s.open.map(t => {
+                  const sym = s.symbols.find(x => x.sym === t.sym);
+                  const priceChange = sym ? ((sym.price - t.entry) / t.entry) * 100 : 0;
+                  const pnlImpact = t.uPnl + t.locked;
+                  return (
+                    <div key={t.id} className="flex items-center gap-2.5 border border-line/50 rounded-[4px] px-2.5 py-2 bg-panel2/20">
+                      <span className="num text-[10px] text-ink font-semibold w-14">{t.sym}</span>
+                      <Badge tone={t.dir === 'LONG' ? 'up' : 'down'}>{t.dir}</Badge>
+                      <div className="flex-1 flex items-center gap-2">
+                        <span className="num text-[9px] text-faint">Price Δ</span>
+                        <span className={`num text-[9px] ${priceChange >= 0 ? 'text-up' : 'text-down'}`}>
+                          {priceChange >= 0 ? '+' : ''}{priceChange.toFixed(3)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="num text-[9px] text-faint">P&L</span>
+                        <span className={`num text-[10px] font-semibold ${pnlImpact >= 0 ? 'text-up' : 'text-down'}`}>
+                          {sgnMoney(pnlImpact)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* burn-rate sparkline */}
           <div className="px-4 pb-3">
             <div className="label !text-[8.5px] mb-1.5">Loss budget burn rate — session</div>
